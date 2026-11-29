@@ -20,9 +20,9 @@ export const getUserByIdHandler = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "Usuario no encontrado" });
     }
 
-    const { password, refreshToken, ...safeUser } = user;
+    const { password, refreshToken, phone, ...safeUser } = user;
 
-    return res.json(safeUser);
+    return res.json(id === String(req.user?.id) ? { ...safeUser, phone } : safeUser);
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: "Error al obtener el usuario" });

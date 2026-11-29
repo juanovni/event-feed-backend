@@ -36,6 +36,7 @@ export const register = async (req: Request, res: Response) => {
         avatar: result.user.avatar,
         role: result.user.role,
         email: result.user.email,
+        phone: result.user.phone,
         gender: result.user.gender,
         birthdate: result.user.birthdate,
         description: result.user.description,
