@@ -3,6 +3,7 @@ import prisma from "../../prisma/client";
 import { z } from "zod";
 import { calculateSettlement, settlementRates } from "../settlement/settlement.service";
 import { calculatePromoterCommission } from "./promoter-commission";
+import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
 
 const billingSchema = z.object({
   name: z.string().trim().min(1).max(150),
@@ -67,11 +68,19 @@ export async function quotePayment(items: PurchaseItem[]) {
         !Number.isFinite(type.price) || type.price < 0) {
       throw new Error("Una entrada no está disponible.");
     }
-    return { name: type.name, quantity: item.quantity, amount: Math.round(type.price * 100) * item.quantity };
+    const { subtotal, tax } = calculateTicketLineAmounts(type.price, item.quantity, config.taxRate);
+    return { name: type.name, quantity: item.quantity, amount: subtotal, tax };
   });
   const subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
-  const tax = Math.round(subtotal * config.taxRate);
-  return { lines, subtotal, tax, total: subtotal + tax, taxRate: config.taxRate, currency: config.currency };
+  const tax = lines.reduce((sum, line) => sum + line.tax, 0);
+  return {
+    lines: lines.map(({ name, quantity, amount }) => ({ name, quantity, amount })),
+    subtotal,
+    tax,
+    total: subtotal + tax,
+    taxRate: config.taxRate,
+    currency: config.currency,
+  };
 }
 
 export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown) {
@@ -103,6 +112,7 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     });
     if (types.length !== items.length) throw new Error("Una entrada no existe.");
     let subtotal = 0;
+    let tax = 0;
     let eligibleSubtotal = 0;
     let eligibleQuantity = 0;
     for (const item of [...items].sort((a, b) => a.eventTicketTypeId.localeCompare(b.eventTicketTypeId))) {
@@ -116,10 +126,14 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
         data: { quantity: { decrement: item.quantity } },
       });
       if (updated.count !== 1) throw new Error("No quedan suficientes entradas.");
-      subtotal += Math.round(type.price * 100) * item.quantity;
-      if (type.price > 0) { eligibleSubtotal += Math.round(type.price * 100) * item.quantity; eligibleQuantity += item.quantity; }
+      const line = calculateTicketLineAmounts(type.price, item.quantity, config.taxRate);
+      subtotal += line.subtotal;
+      tax += line.tax;
+      if (type.price > 0) {
+        eligibleSubtotal += line.subtotal;
+        eligibleQuantity += item.quantity;
+      }
     }
-    const tax = Math.round(subtotal * config.taxRate);
     if (expectedTotal !== undefined && (!Number.isSafeInteger(expectedTotal) || expectedTotal !== subtotal + tax)) {
       throw new Error("El precio cambió. Actualiza el resumen antes de continuar.");
     }

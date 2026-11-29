@@ -1,6 +1,7 @@
 // src/services/ticket.service.ts
 import { CreateTicketDto } from "../../dtos/ticket/ticket.dto";
 import prisma from "../../prisma/client";
+import { calculateTicketLineAmounts } from "./ticket-line-amounts";
 /* import { sendEventRegistrationTemplate } from "../notification/whatsapp.service";
 
 const formatEventDate = (eventDate: Date) => {
@@ -43,21 +44,22 @@ export class TicketService {
     }
 
     // 2. Calcular totales usando precios del backend
-    let subTotal = 0;
-
-    for (const item of items) {
-      const type = ticketTypes.find(t => t.id === item.eventTicketTypeId);
-      subTotal += Math.round((type?.price ?? 0) * 100) * item.quantity;
-    }
-
     const taxRate = Number(process.env.TICKET_TAX_RATE);
     if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1 || !process.env.TICKET_TAX_RATE) {
       throw new Error("El impuesto de entradas no está configurado.");
     }
-    const taxInCents = Math.round(subTotal * taxRate);
-    const total = (subTotal + taxInCents) / 100;
+    let subtotalInCents = 0;
+    let taxInCents = 0;
+    for (const item of items) {
+      const type = ticketTypes.find(t => t.id === item.eventTicketTypeId);
+      const line = calculateTicketLineAmounts(type?.price ?? 0, item.quantity, taxRate);
+      subtotalInCents += line.subtotal;
+      taxInCents += line.tax;
+    }
+
+    const total = (subtotalInCents + taxInCents) / 100;
     const tax = taxInCents / 100;
-    subTotal /= 100;
+    const subTotal = subtotalInCents / 100;
 
     const itemsInOrder = items.reduce((acc, i) => acc + i.quantity, 0);
 
