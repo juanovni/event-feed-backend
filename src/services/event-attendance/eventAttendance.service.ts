@@ -11,7 +11,7 @@ const formatEventDate = (eventDate: Date) => {
 
 export const attendEvent = async (userId: string, eventId: string) => {
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
+    where: { id: eventId, publicationStatus: "published" },
     select: {
       id: true,
       title: true,

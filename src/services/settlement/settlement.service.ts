@@ -34,16 +34,31 @@ export async function settlementRates() {
   };
 }
 
-export function calculateSettlement(subtotal: number, ticketTax: number, rates: Awaited<ReturnType<typeof settlementRates>>) {
+export type PlatformCommission = { type: "percent" | "fixed"; value: number };
+
+export const percentageCommission = (rate: number): PlatformCommission => ({
+  type: "percent",
+  value: Math.round(rate * 1_000_000),
+});
+
+export function calculateSettlement(
+  subtotal: number,
+  ticketTax: number,
+  rates: Awaited<ReturnType<typeof settlementRates>>,
+  commission: PlatformCommission = percentageCommission(rates.commissionRate),
+  paidQuantity = 0,
+) {
   if (![subtotal, ticketTax].every(value => Number.isSafeInteger(value) && value >= 0)) {
     throw new Error("Importes inválidos.");
   }
   const buyerTotal = subtotal + ticketTax;
-  const commissionCents = Math.round(subtotal * rates.commissionRate);
+  const commissionCents = commission.type === "fixed"
+    ? commission.value * paidQuantity
+    : Math.round(subtotal * (commission.value / 1_000_000));
   const commissionTaxCents = Math.round(commissionCents * rates.commissionTaxRate);
   const processingBase = Math.round(buyerTotal * rates.processingRate);
   const estimatedProcessingCents = processingBase + Math.round(processingBase * rates.processingTaxRate);
-  if (!Number.isSafeInteger(buyerTotal) || buyerTotal - commissionCents - commissionTaxCents - estimatedProcessingCents < 0) {
+  if (!Number.isSafeInteger(buyerTotal) || !Number.isSafeInteger(commissionCents) || buyerTotal - commissionCents - commissionTaxCents - estimatedProcessingCents < 0) {
     throw new Error("Los costos exceden el valor de la compra.");
   }
   return { buyerTotal, commissionCents, commissionTaxCents, estimatedProcessingCents };
