@@ -4,9 +4,44 @@ import { createHash } from "crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 import { authenticate } from "../../middlewares/auth";
-import { listSettlements, recordProcessingFee, settlementRates, settlementAvailability } from "../../services/settlement/settlement.service";
+import { calculateSettlement, listSettlements, recordProcessingFee, settlementRates, settlementAvailability } from "../../services/settlement/settlement.service";
+import { calculateTicketLineAmounts } from "../../services/ticket/ticket-line-amounts";
 
 const router = Router();
+
+router.get("/payphone-estimate", authenticate, async (req, res) => {
+  try {
+    const actor = await prisma.user.findUnique({ where: { id: String(req.user!.id) }, select: { role: true } });
+    if (actor?.role !== "publisher" && actor?.role !== "admin") {
+      return res.status(403).json({ message: "No autorizado." });
+    }
+
+    const input = req.query.baseCents;
+    const baseCents = typeof input === "string" && /^\d+$/.test(input) ? Number(input) : NaN;
+    if (!Number.isSafeInteger(baseCents) || baseCents > 2147483647) {
+      return res.status(400).json({ message: "El precio de la entrada no es válido." });
+    }
+
+    const rawTaxRate = process.env.TICKET_TAX_RATE;
+    const taxRate = Number(rawTaxRate);
+    if (!rawTaxRate || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) {
+      return res.status(503).json({ message: "La tasa de IVA de entradas no está disponible." });
+    }
+
+    const rates = await settlementRates();
+    const { subtotal, tax } = calculateTicketLineAmounts(baseCents / 100, 1, taxRate);
+    const { buyerTotal, commissionCents, commissionTaxCents, estimatedProcessingCents } = calculateSettlement(subtotal, tax, rates);
+    return res.json({
+      buyerTotalCents: buyerTotal,
+      processingCents: estimatedProcessingCents,
+      platformFeeCents: commissionCents + commissionTaxCents,
+      afterProcessingCents: buyerTotal - estimatedProcessingCents,
+      estimatedOrganizerCents: buyerTotal - commissionCents - commissionTaxCents - estimatedProcessingCents,
+    });
+  } catch {
+    return res.status(503).json({ message: "No se pudo calcular la estimación con Payphone." });
+  }
+});
 
 const ratesSchema = z.object({
   commissionRate: z.number().min(0).max(1).multipleOf(0.000001),

@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import prisma from "../../prisma/client";
 import { z } from "zod";
-import { calculateSettlement, settlementRates } from "../settlement/settlement.service";
+import { calculateSettlement, percentageCommission, settlementRates } from "../settlement/settlement.service";
 import { calculatePromoterCommission } from "./promoter-commission";
 import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
 
@@ -63,7 +63,7 @@ export async function quotePayment(items: PurchaseItem[]) {
   });
   const lines = items.map(item => {
     const type = types.find(entry => entry.id === item.eventTicketTypeId);
-    if (!type || type.eventId !== item.eventId || type.event.eventDate <= new Date() ||
+    if (!type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" || type.event.eventDate <= new Date() ||
         (type.validUntil && type.validUntil < new Date()) || type.quantity < item.quantity ||
         !Number.isFinite(type.price) || type.price < 0) {
       throw new Error("Una entrada no está disponible.");
@@ -117,7 +117,7 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     let eligibleQuantity = 0;
     for (const item of [...items].sort((a, b) => a.eventTicketTypeId.localeCompare(b.eventTicketTypeId))) {
       const type = types.find(entry => entry.id === item.eventTicketTypeId);
-      if (!type || type.eventId !== item.eventId || type.event.eventDate <= new Date() ||
+      if (!type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" || type.event.eventDate <= new Date() ||
           (type.validUntil && type.validUntil < new Date()) || !Number.isFinite(type.price) || type.price < 0) {
         throw new Error("Una entrada no está disponible.");
       }
@@ -137,8 +137,17 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     if (expectedTotal !== undefined && (!Number.isSafeInteger(expectedTotal) || expectedTotal !== subtotal + tax)) {
       throw new Error("El precio cambió. Actualiza el resumen antes de continuar.");
     }
-    const amounts = calculateSettlement(subtotal, tax, rates);
-    const organizerId = types[0].event.userId;
+    const event = types[0].event;
+    const platformCommission = event.platformCommissionType && event.platformCommissionValue !== null
+      ? { type: event.platformCommissionType, value: event.platformCommissionValue }
+      : percentageCommission(rates.commissionRate);
+    const appliedRates = {
+      ...rates,
+      commissionRate: platformCommission.type === "percent" ? platformCommission.value / 1_000_000 : 0,
+      commissionTaxRate: event.platformCommissionTaxRate === null ? rates.commissionTaxRate : Number(event.platformCommissionTaxRate),
+    };
+    const amounts = calculateSettlement(subtotal, tax, appliedRates, platformCommission, eligibleQuantity);
+    const organizerId = event.userId;
     const commissionCents = promoter ? calculatePromoterCommission(promoter.commissionType!, promoter.commissionValue!, eligibleSubtotal, eligibleQuantity) : 0;
     const ticket = await tx.ticket.create({
       data: {
@@ -159,7 +168,9 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
           ticketSubtotalCents: subtotal,
           ticketTaxCents: tax,
           buyerTotalCents: amounts.buyerTotal,
-          ...rates,
+          ...appliedRates,
+          platformCommissionType: platformCommission.type,
+          platformCommissionValue: platformCommission.value,
           commissionCents: amounts.commissionCents,
           commissionTaxCents: amounts.commissionTaxCents,
           estimatedProcessingCents: amounts.estimatedProcessingCents,

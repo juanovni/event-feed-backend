@@ -1,9 +1,11 @@
 import prisma from "../../prisma/client";
 import { CreateEventInput } from "../../dtos/event/create-event.dto";
 import { generateSlug } from "../../utils";
+import { percentageCommission, settlementRates } from "../settlement/settlement.service";
 
-export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
+export const getEvents = async (authUserId?: string, isFollowing?: boolean) => {
   const events = await prisma.event.findMany({
+    where: { publicationStatus: "published", ...(authUserId ? {} : { eventDate: { gte: new Date() } }) },
     select: {
       id: true,
       user: {
@@ -22,6 +24,9 @@ export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
       currency: true,
       gallery: true,
       location: true,
+      city: true,
+      venue: true,
+      address: true,
       lat: true,
       log: true,
       eventDate: true,
@@ -35,7 +40,8 @@ export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
       },
       EventImage: {
         where: {
-          type: 'event'
+          type: 'event',
+          ...(authUserId ? {} : { status: 'approved' as const }),
         },
         select: {
           id: true,
@@ -59,17 +65,17 @@ export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
   });
 
   // Seguimientos del usuario
-  const follows = await prisma.follow.findMany({
+  const follows = authUserId ? await prisma.follow.findMany({
     where: { followerId: authUserId },
     select: { followingId: true },
-  });
+  }) : [];
   const followingIds = new Set(follows.map(f => f.followingId));
 
   // Intereses del usuario
-  const interests = await prisma.eventInterest.findMany({
+  const interests = authUserId ? await prisma.eventInterest.findMany({
     where: { userId: authUserId },
     select: { eventId: true },
-  });
+  }) : [];
   const interestedEventIds = new Set(interests.map(i => i.eventId));
 
   // Conteo de interesados
@@ -82,7 +88,7 @@ export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
   );
 
   // Eventos pagados
-  const paidTickets = await prisma.ticketItem.findMany({
+  const paidTickets = authUserId ? await prisma.ticketItem.findMany({
     where: {
       ticket: {
         userId: authUserId,
@@ -90,14 +96,14 @@ export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
       },
     },
     select: { eventId: true },
-  });
+  }) : [];
   const paidEventIds = new Set(paidTickets.map(t => t.eventId));
 
   // Asistencias a eventos gratuitos
-  const attendances = await prisma.eventAttendance.findMany({
+  const attendances = authUserId ? await prisma.eventAttendance.findMany({
     where: { userId: authUserId },
     select: { eventId: true },
-  });
+  }) : [];
   const attendingEventIds = new Set(attendances.map(a => a.eventId));
 
   const attendancesCounts = await prisma.eventAttendance.groupBy({
@@ -122,14 +128,14 @@ export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
   }));
 
   // 🔥 Obtener categorías del usuario
-  const userCategories = await prisma.user.findUnique({
+  const userCategories = authUserId ? await prisma.user.findUnique({
     where: { id: authUserId },
     select: {
       categories: {
         select: { id: true },
       },
     },
-  });
+  }) : null;
 
   const userCategoryIds = userCategories?.categories.map(c => c.id) || [];
 
@@ -182,7 +188,7 @@ export const getEvents = async (authUserId: string, isFollowing?: boolean) => {
 
 export const getEventBySlug = async (slug: string, authUserId?: string) => {
   const event = await prisma.event.findUnique({
-    where: { slug },
+    where: { slug, publicationStatus: "published" },
     select: {
       id: true,
       user: {
@@ -202,6 +208,11 @@ export const getEventBySlug = async (slug: string, authUserId?: string) => {
       currency: true,
       gallery: true,
       location: true,
+      city: true,
+      venue: true,
+      address: true,
+      lat: true,
+      log: true,
       eventDate: true,
       endDate: true,
       category: {
@@ -311,7 +322,7 @@ export const getEventBySlug = async (slug: string, authUserId?: string) => {
 
 export const getEventById = async (eventId: string, authUserId?: string) => {
   const event = await prisma.event.findUnique({
-    where: { id: eventId },
+    where: { id: eventId, publicationStatus: "published" },
     select: {
       id: true,
       user: {
@@ -331,6 +342,11 @@ export const getEventById = async (eventId: string, authUserId?: string) => {
       currency: true,
       gallery: true,
       location: true,
+      city: true,
+      venue: true,
+      address: true,
+      lat: true,
+      log: true,
       eventDate: true,
       endDate: true,
       category: {
@@ -438,7 +454,7 @@ export const getEventById = async (eventId: string, authUserId?: string) => {
 
 export const getEventsByUserId = async (userId: string, authUserId?: string) => {
   const events = await prisma.event.findMany({
-    where: { userId },
+    where: { userId, publicationStatus: "published" },
     select: {
       id: true,
       user: {
@@ -457,6 +473,11 @@ export const getEventsByUserId = async (userId: string, authUserId?: string) => 
       currency: true,
       gallery: true,
       location: true,
+      city: true,
+      venue: true,
+      address: true,
+      lat: true,
+      log: true,
       eventDate: true,
       endDate: true,
       category: {
@@ -719,7 +740,12 @@ export const getEventImages = async (eventId: string) => {
   }
 };
 
-export const createEvent = async (userId: string, data: CreateEventInput) => {
+export const createEvent = async (
+  userId: string,
+  data: CreateEventInput,
+  revision?: { id: string; updatedAt: Date },
+  uploadedUrl?: string,
+) => {
   const {
     title,
     description,
@@ -728,7 +754,9 @@ export const createEvent = async (userId: string, data: CreateEventInput) => {
     cost,
     currency,
     gallery,
-    location,
+    city,
+    venue,
+    address,
     lat,
     log,
     eventDate,
@@ -739,43 +767,57 @@ export const createEvent = async (userId: string, data: CreateEventInput) => {
     eventTicketTypes = []
   } = data;
 
-  const slug = await generateUniqueSlug(data.title);
+  const rates = await settlementRates();
+  const eventData = {
+    title, description, mediaType, mediaUrl, cost: +cost, currency, gallery,
+    location: [venue, city, address].filter(Boolean).join(", "),
+    city, venue, address: address || null, lat: lat ?? null, log: log ?? null,
+    eventDate, endDate, attendees: +attendees, userStatus, categoryId,
+    publicationStatus: "in_review" as const,
+    submittedCommissionValue: data.submittedCommissionValue === percentageCommission(rates.commissionRate).value
+      && data.submittedCommissionTaxValue === percentageCommission(rates.commissionTaxRate).value
+      ? data.submittedCommissionValue : null,
+    platformCommissionType: null,
+    platformCommissionValue: null,
+    platformCommissionTaxRate: rates.commissionTaxRate,
+    reviewNote: null,
+    reviewedBy: null,
+    reviewedAt: null,
+  };
+  const tickets = eventTicketTypes.map(ticket => ({
+    name: ticket.name, price: ticket.price, quantity: ticket.quantity, validUntil: ticket.validUntil ?? null,
+  }));
+  const image = uploadedUrl
+    ? { url: uploadedUrl, userId, type: "event" as const, status: "approved" as const }
+    : undefined;
+  if (!revision) {
+    return prisma.event.create({
+      data: {
+        ...eventData,
+        slug: await generateUniqueSlug(title),
+        userId,
+        eventTicketTypes: { create: tickets },
+        EventImage: image ? { create: image } : undefined,
+      },
+      include: { eventTicketTypes: true },
+    });
+  }
 
-  const event = await prisma.event.create({
-    data: {
-      title,
-      description,
-      mediaType,
-      mediaUrl,
-      cost: +cost,
-      currency,
-      gallery,
-      location,
-      lat,
-      log,
-      slug: slug,
-      eventDate: new Date(eventDate),
-      endDate: new Date(endDate),
-      userId,
-      attendees: +attendees,
-      userStatus,
-      categoryId,
-      eventTicketTypes: {
-        create: eventTicketTypes.map(t => ({
-          name: t.name,
-          price: +t.price,
-          quantity: +t.quantity,
-          validUntil: t.validUntil ? new Date(t.validUntil) : null,
-        }))
-      }
-    },
-    include: {
-      eventTicketTypes: true
-    }
+  return prisma.$transaction(async tx => {
+    const updated = await tx.event.updateMany({
+      where: { id: revision.id, userId, updatedAt: revision.updatedAt, publicationStatus: "changes_requested" },
+      data: eventData,
+    });
+    if (updated.count !== 1) return null;
+    return tx.event.update({
+      where: { id: revision.id },
+      data: {
+        eventTicketTypes: { deleteMany: {}, create: tickets },
+        EventImage: image ? { deleteMany: { type: "event" }, create: image } : undefined,
+      },
+      include: { eventTicketTypes: true },
+    });
   });
-
-  return event;
-
 };
 
 export const generateUniqueSlug = async (title: string) => {

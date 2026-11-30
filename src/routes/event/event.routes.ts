@@ -24,13 +24,13 @@ const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
 router.get("/me/saved", authenticate, async (req, res) => {
-  const items = await prisma.savedEvent.findMany({ where: { userId: String(req.user!.id) }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { eventId: true, createdAt: true, event: { select: { slug: true, title: true, eventDate: true, mediaUrl: true, EventImage: { where: { type: "event", status: "approved" }, select: { url: true }, orderBy: { createdAt: "desc" }, take: 1 } } } } });
+  const items = await prisma.savedEvent.findMany({ where: { userId: String(req.user!.id), event: { publicationStatus: "published" } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { eventId: true, createdAt: true, event: { select: { slug: true, title: true, eventDate: true, mediaUrl: true, EventImage: { where: { type: "event", status: "approved" }, select: { url: true }, orderBy: { createdAt: "desc" }, take: 1 } } } } });
   return res.json({ items: items.map(item => ({ eventId: item.eventId, eventSlug: item.event.slug, eventTitle: item.event.title, eventDate: item.event.eventDate, imageUrl: item.event.EventImage[0]?.url || item.event.mediaUrl, savedAt: item.createdAt })) });
 });
 
 router.put("/:eventId/saved", authenticate, async (req, res) => {
   const eventId = String(req.params.eventId);
-  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true } });
+  const event = await prisma.event.findUnique({ where: { id: eventId, publicationStatus: "published" }, select: { id: true } });
   if (!event) return res.status(404).json({ message: "Evento no encontrado." });
   await prisma.savedEvent.upsert({ where: { userId_eventId: { userId: String(req.user!.id), eventId } }, create: { userId: String(req.user!.id), eventId }, update: {} });
   return res.json({ saved: true });
@@ -41,7 +41,7 @@ router.delete("/:eventId/saved", authenticate, async (req, res) => {
   return res.json({ saved: false });
 });
 
-router.get("/nearby", authenticate, async (req, res) => {
+router.get("/nearby", async (req, res) => {
   try {
     const { south, north, west, east, query, category, price, from, until, cursor } = req.query;
     const coordinates = [south, north, west, east].map(Number);
@@ -53,12 +53,12 @@ router.get("/nearby", authenticate, async (req, res) => {
     if (!Number.isFinite(start.getTime()) || (end && (!Number.isFinite(end.getTime()) || end <= start))) return res.status(400).json({ message: "Fechas inválidas." });
     const term = typeof query === "string" ? query.trim().slice(0, 100) : "";
     const clauses: Prisma.EventWhereInput[] = [{ lat: { gte: s, lte: n } }, w <= e ? { log: { gte: w, lte: e } } : { OR: [{ log: { gte: w, lte: 180 } }, { log: { gte: -180, lte: e } }] }, { NOT: { AND: [{ lat: 0 }, { log: 0 }] } }];
-    if (term) clauses.push({ OR: [{ title: { contains: term, mode: "insensitive" } }, { location: { contains: term, mode: "insensitive" } }, { user: { name: { contains: term, mode: "insensitive" } } }, { user: { username: { contains: term, mode: "insensitive" } } }] });
+    if (term) clauses.push({ OR: [{ title: { contains: term, mode: "insensitive" } }, { location: { contains: term, mode: "insensitive" } }, { city: { contains: term, mode: "insensitive" } }, { venue: { contains: term, mode: "insensitive" } }, { user: { name: { contains: term, mode: "insensitive" } } }, { user: { username: { contains: term, mode: "insensitive" } } }] });
     if (typeof category === "string" && category) clauses.push({ categoryId: category });
     if (price === "free") clauses.push({ OR: [{ eventTicketTypes: { some: { price: 0 } } }, { eventTicketTypes: { none: {} }, cost: 0 }] });
     if (price === "paid") clauses.push({ OR: [{ eventTicketTypes: { some: { price: { gt: 0 } } } }, { eventTicketTypes: { none: {} }, cost: { gt: 0 } }] });
     if (price && price !== "free" && price !== "paid") return res.status(400).json({ message: "Filtro de precio inválido." });
-    const rows = await prisma.event.findMany({ where: { eventDate: { gte: start > new Date() ? start : new Date(), ...(end ? { lt: end } : {}) }, AND: clauses }, select: { id: true, slug: true, title: true, location: true, lat: true, log: true, eventDate: true, mediaType: true, mediaUrl: true, cost: true, currency: true, category: { select: { id: true, name: true } }, user: { select: { id: true, name: true, username: true, avatar: true } }, eventTicketTypes: { select: { id: true, name: true, price: true, quantity: true, validUntil: true } } }, orderBy: [{ eventDate: "asc" }, { id: "asc" }], take: 101, ...(typeof cursor === "string" && cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    const rows = await prisma.event.findMany({ where: { publicationStatus: "published", eventDate: { gte: start > new Date() ? start : new Date(), ...(end ? { lt: end } : {}) }, AND: clauses }, select: { id: true, slug: true, title: true, location: true, city: true, venue: true, lat: true, log: true, eventDate: true, mediaType: true, mediaUrl: true, cost: true, currency: true, category: { select: { id: true, name: true } }, user: { select: { id: true, name: true, username: true, avatar: true } }, eventTicketTypes: { select: { id: true, name: true, price: true, quantity: true, validUntil: true } } }, orderBy: [{ eventDate: "asc" }, { id: "asc" }], take: 101, ...(typeof cursor === "string" && cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     const more = rows.length > 100;
     const items = rows.slice(0, 100);
     return res.json({ items, nextCursor: more ? items[items.length - 1].id : null });
@@ -74,9 +74,20 @@ router.get("/id/:eventId", optionalAuth, getEventByIdController);
 router.get("/user/:userId", optionalAuth, getEventsByUserIdController);
 
 // Rutas protegidas
-router.get("/", authenticate, getAllEvent);
+router.get("/", optionalAuth, getAllEvent);
 router.get("/me/interests", authenticate, getMyInterestedEventsHandler);
 router.post("/", authenticate, upload.single("mediaFile"), createEvent);
+
+router.put("/:reviewEventId/review", authenticate, upload.single("mediaFile"), createEvent);
+
+router.use("/:eventId", async (req, res, next) => {
+  const event = await prisma.event.findUnique({
+    where: { id: req.params.eventId, publicationStatus: "published" },
+    select: { id: true },
+  });
+  if (!event) return res.status(404).json({ message: "Evento no encontrado." });
+  next();
+});
 
 router.post("/:eventId/toggle-interest", authenticate, toggleInterestHandler);
 

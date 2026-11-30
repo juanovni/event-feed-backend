@@ -36,7 +36,7 @@ export class TicketService {
 
     if (items.some(item => {
       const type = ticketTypes.find(t => t.id === item.eventTicketTypeId);
-      return !type || type.eventId !== item.eventId ||
+      return !type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" ||
         (type.validUntil !== null && type.validUntil < new Date()) ||
         item.quantity > type.quantity || !Number.isFinite(type.price) || type.price < 0;
     })) {

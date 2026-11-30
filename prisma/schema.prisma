@@ -98,6 +98,18 @@ model Category {
   users User[]  @relation("UserCategories")
 }
 
+enum EventPublicationStatus {
+  published
+  in_review
+  changes_requested
+  awaiting_organizer
+}
+
+enum EventCommissionType {
+  percent
+  fixed
+}
+
 model Event {
   id          String     @id @default(uuid())
   slug        String     @unique
@@ -109,10 +121,22 @@ model Event {
   currency    String     @default("USA")
   gallery     String[]   @default([])
   location    String
+  city        String?
+  venue       String?
+  address     String?
   lat         Float?
   log         Float?
   eventDate   DateTime
   endDate     DateTime?
+  publicationStatus EventPublicationStatus @default(published)
+  submittedCommissionValue Int?
+  platformCommissionType EventCommissionType?
+  platformCommissionValue Int?
+  platformCommissionTaxRate Decimal? @db.Decimal(9, 6)
+  reviewNote String?
+  reviewedBy String?
+  reviewedAt DateTime?
+  publishedAt DateTime?
   settlementDelayDays Int?
   settlementDelayUpdatedBy String?
   settlementDelayUpdatedAt DateTime?
@@ -387,6 +411,8 @@ model TicketSettlement {
   ticketTaxCents              Int
   buyerTotalCents             Int
   commissionRate              Decimal  @db.Decimal(9, 6)
+  platformCommissionType      EventCommissionType?
+  platformCommissionValue     Int?
   commissionTaxRate           Decimal  @db.Decimal(9, 6)
   processingRate              Decimal  @db.Decimal(9, 6)
   processingTaxRate           Decimal  @db.Decimal(9, 6)
