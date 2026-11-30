@@ -98,7 +98,7 @@ export const initialData: SeedData = {
       "name": "Administrador QBP",
       "email": "admin.thenextticket@gmail.com",
       "description": "",
-      "password": bcryptjs.hashSync('A@!229!QBP'),
+      "password": bcryptjs.hashSync('A@!229!TNTOvniP'),
       "username": "Admin",
       "avatar": "https://i.pravatar.cc/150?img=1",
       "role": "admin",
@@ -136,21 +136,12 @@ export const initialData: SeedData = {
     }
   ],
   categories: [
-    "Restaurante",
-    "Música",
-    "Bar",
+    "Fiesta",
+    "Comedy",
+    "Concierto",
+    "Cultura/Arte",
     "Discoteca",
-    "Deportes",
-    //"Arte",
-    //"Teatro",
-    //"Tecnología",
-    //"Moda",
-    //"Redes",
-    "Festival",
-    "Comida",
-    //"Cine",
-    //"Educación",
-    //"Bienestar",
-    "Concierto"
+    "Running/Deporte",
+    "Otro"
   ]
 }
