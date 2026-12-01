@@ -22,12 +22,12 @@ export const preRegisterService = async (email: string, password: string) => {
 
   // 🟡 CASO 1: Usuario existe pero NO ha verificado
   if (existing && !existing.isVerified) {
-    // 👉 Opcional: actualizar password (por si lo cambió)
-    await prisma.user.update({
-      where: { id: existing.id },
-      data: {
-        password: hashedPassword,
-      },
+    await prisma.$transaction(async tx => {
+      await tx.user.update({
+        where: { id: existing.id, isVerified: false },
+        data: { password: hashedPassword },
+      });
+      await tx.verificationCode.deleteMany({ where: { userId: existing.id } });
     });
 
     await sendVerificationCode(existing.email);
@@ -81,6 +81,20 @@ export const completeRegisterService = async (data: RegisterDto) => {
     throw new Error("El usuario no existe");
   }
 
+  if (existing.isVerified) {
+    throw new Error("El correo ya está registrado");
+  }
+
+  const verification = await prisma.verificationCode.findFirst({
+    where: { userId: existing.id },
+    orderBy: { createdAt: "desc" },
+    select: { usedAt: true },
+  });
+  const passwordMatches = await bcryptjs.compare(password, existing.password);
+  if (!passwordMatches || !verification?.usedAt || Date.now() - verification.usedAt.getTime() > 30 * 60_000) {
+    throw new Error("Verifica tu correo antes de completar el registro.");
+  }
+
   if (!categories || categories.length < 3) {
     throw new Error("Debes seleccionar al menos 3 categorías");
   }
@@ -88,7 +102,7 @@ export const completeRegisterService = async (data: RegisterDto) => {
   const hashedPassword = bcryptjs.hashSync(password, 10);
 
   const user = await prisma.user.update({
-    where: { email },
+    where: { id: existing.id, isVerified: false, password: existing.password },
     data: {
       name,
       lastName: lastName || null,

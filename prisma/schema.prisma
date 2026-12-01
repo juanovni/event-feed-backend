@@ -499,3 +499,30 @@ model Notification {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+
+enum OrganizerAccessStatus {
+  pending
+  active
+  revoked
+}
+
+model OrganizerAccess {
+  email     String                @id
+  name      String
+  status    OrganizerAccessStatus
+  updatedAt DateTime              @updatedAt
+  changes   OrganizerAccessChange[]
+}
+
+model OrganizerAccessChange {
+  id        String                @id @default(uuid())
+  email     String
+  organizer OrganizerAccess       @relation(fields: [email], references: [email])
+  actorId   String
+  status    OrganizerAccessStatus
+  reason    String?
+  createdAt DateTime              @default(now())
+
+  @@index([email, createdAt])
+}

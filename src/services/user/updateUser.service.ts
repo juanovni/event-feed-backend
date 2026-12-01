@@ -6,14 +6,13 @@ export const updateUserService = async (userId: string, data: UpdateUserDto) => 
     const {
       categories,
       birthdate,
-      ...rest
+      name, lastName, username, description, gender, location, phone, avatar
     } = data;
 
     const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: {
-        ...rest,
-        description: data.description,
+        name, lastName, username, description, gender, location, phone, avatar,
         birthdate: birthdate ? new Date(birthdate) : undefined,
 
         // relación con categorías (many-to-many)
