@@ -106,11 +106,11 @@ export const initialData: SeedData = {
       "isVerified": true
     },
     {
-      "name": "La Cuadra EC",
+      "name": "TheNextTicket",
       "email": "info@thenextticket.com",
       "description": "",
       "password": bcryptjs.hashSync(process.env.SEED_PUBLISHER_PASSWORD || randomBytes(24).toString("hex")),
-      "username": "cantobarec",
+      "username": "thenextticket",
       "avatar": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQLgDYFW5d31ID4p89I1nodW3EbdBVhtcDgkYAxlbK_Dae0d_Mk3wtt0Kiw&s=10",
       "role": "publisher",
       "isVerified": true
