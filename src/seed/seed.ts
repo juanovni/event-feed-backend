@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import bcryptjs from "bcryptjs";
 
 interface SeedUser {
@@ -95,8 +96,8 @@ export const initialData: SeedData = {
   ],
   users: [
     {
-      "name": "Administrador QBP",
-      "email": "admin.thenextticket@gmail.com",
+      "name": "Administrador",
+      "email": "admin@thenextticket.com",
       "description": "",
       "password": bcryptjs.hashSync('A@!229!TNTOvniP'),
       "username": "Admin",
@@ -105,20 +106,10 @@ export const initialData: SeedData = {
       "isVerified": true
     },
     {
-      "name": "Nicanor EC",
-      "email": "nicanor.ec@gmail.com",
-      "description": "",
-      "password": bcryptjs.hashSync('123456'),
-      "username": "nicanorec",
-      "avatar": "https://pbs.twimg.com/profile_images/1443429332496621572/OJ5JizFo_400x400.jpg",
-      "role": "publisher",
-      "isVerified": true
-    },
-    {
       "name": "La Cuadra EC",
-      "email": "lacuadraec@gmail.com",
+      "email": "info@thenextticket.com",
       "description": "",
-      "password": bcryptjs.hashSync('123456'),
+      "password": bcryptjs.hashSync(process.env.SEED_PUBLISHER_PASSWORD || randomBytes(24).toString("hex")),
       "username": "cantobarec",
       "avatar": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQLgDYFW5d31ID4p89I1nodW3EbdBVhtcDgkYAxlbK_Dae0d_Mk3wtt0Kiw&s=10",
       "role": "publisher",
