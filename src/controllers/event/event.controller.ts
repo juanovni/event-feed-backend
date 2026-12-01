@@ -138,6 +138,19 @@ export const uploadEventImageController = async (req: Request, res: Response) =>
 
     const { eventId } = req.params;
 
+    const organizerEvent = await prisma.event.findFirst({
+      where: {
+        id: eventId,
+        userId: String(userId),
+        publicationStatus: "published",
+        user: { role: { in: ["publisher", "admin"] } },
+      },
+      select: { id: true },
+    });
+    if (!organizerEvent) {
+      return res.status(403).json({ message: "Solo el organizador del evento puede subir fotos." });
+    }
+
     // 1. Subir a Cloudinary
     let imageUrl: string | null = null;
     if (req.file) {
@@ -173,7 +186,7 @@ export const uploadEventImageController = async (req: Request, res: Response) =>
 
   } catch (error: any) {
     console.error(error);
-    return res.status(500).json({ message: "Error al obtener amigos confirmados" });
+    return res.status(500).json({ message: "No se pudo subir la foto del evento" });
   }
 };
 
