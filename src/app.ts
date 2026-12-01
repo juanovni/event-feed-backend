@@ -27,7 +27,7 @@ const allowedOrigins = [
   "http://localhost:3001",
   "https://event-feed-frontend.vercel.app",
   "https://quebuenplan.vercel.app",
-  process.env.ALLOWED_ORIGINS,
+  ...(process.env.ALLOWED_ORIGINS ?? "").split(",").map(origin => origin.trim()),
 ].filter(Boolean);
 
 app.use(
