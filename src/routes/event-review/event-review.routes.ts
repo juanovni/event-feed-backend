@@ -60,6 +60,12 @@ router.get("/submission-commission", async (_req, res) => {
   }
 });
 
+router.use("/mine", async (req, res, next) => {
+  const user = await prisma.user.findUnique({ where: { id: String(req.user!.id) }, select: { role: true } });
+  if (user?.role !== "publisher" && user?.role !== "admin") return res.status(403).json({ message: "No autorizado." });
+  next();
+});
+
 router.get("/mine", async (req, res) => {
   const items = await prisma.event.findMany({
     where: { userId: String(req.user!.id) },
@@ -100,7 +106,7 @@ router.post("/mine/:id/accept", async (req, res) => {
     return res.status(409).json({ message: "La propuesta requiere una nueva revisión." });
   }
   const updated = await prisma.event.updateMany({
-    where: { id: event.id, publicationStatus: "awaiting_organizer", updatedAt: event.updatedAt, eventDate: { gt: new Date() } },
+    where: { id: event.id, publicationStatus: "awaiting_organizer", updatedAt: event.updatedAt, eventDate: { gt: new Date() }, user: { role: { in: ["publisher", "admin"] } } },
     data: { publicationStatus: "published", publishedAt: new Date() },
   });
   if (updated.count !== 1) return res.status(409).json({ message: "La propuesta ya no está disponible." });
@@ -162,7 +168,7 @@ router.post("/admin/:id/:action", async (req, res) => {
   const matchesSubmission = commission.type === "percent" && commission.value === event.submittedCommissionValue;
   const publicationStatus = matchesSubmission ? "published" : "awaiting_organizer";
   const updated = await prisma.event.updateMany({
-    where,
+    where: { ...where, user: { role: { in: ["publisher", "admin"] } } },
     data: {
       ...review, publicationStatus, reviewNote: null,
       platformCommissionType: commission.type, platformCommissionValue: commission.value,

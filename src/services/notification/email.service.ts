@@ -1,6 +1,6 @@
 import nodemailer from "nodemailer";
 
-const transporter = nodemailer.createTransport({
+const transportOptions = {
   host: process.env.SMTP_HOST,
   port: Number(process.env.SMTP_PORT) || 587,
   secure: Number(process.env.SMTP_PORT) === 465,
@@ -12,7 +12,8 @@ const transporter = nodemailer.createTransport({
   tls: {
     rejectUnauthorized: false, // 👈 importante en algunos entornos como Render
   },
-});
+};
+const transporter = nodemailer.createTransport(transportOptions);
 
 const buildVerificationTemplate = (code: string, userName: string): string => `
 <!DOCTYPE html>
@@ -167,3 +168,14 @@ export const sendVerificationEmail = async (
     html: buildVerificationTemplate(code, userName),
   });
 };
+
+
+export async function sendOrganizerInvitation(email: string) {
+  const registrationUrl = new URL("/auth/register", process.env.NEXT_PUBLIC_APP_URL);
+  await transporter.sendMail({
+    from: `"TheNextTicket" <${process.env.SMTP_USER}>`,
+    to: email,
+    subject: "Invitación para organizar eventos en TheNextTicket",
+    text: `Te invitamos a organizar eventos en TheNextTicket. Regístrate y verifica tu correo en ${registrationUrl.href}. Después del registro, el administrador podrá activar tu acceso.`,
+  });
+}

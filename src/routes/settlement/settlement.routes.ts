@@ -233,6 +233,8 @@ router.get("/admin/sales", async (_req, res) => {
 
 router.get("/mine", authenticate, async (req, res) => {
   try {
+    const user = await prisma.user.findUnique({ where: { id: String(req.user!.id) }, select: { role: true } });
+    if (user?.role !== "publisher" && user?.role !== "admin") return res.status(403).json({ message: "No autorizado." });
     return res.json(await listSettlements(String(req.user!.id)));
   } catch (error) {
     console.error("Error consultando liquidaciones:", error);
@@ -242,7 +244,7 @@ router.get("/mine", authenticate, async (req, res) => {
 
 router.get("/events/:eventId/status", authenticate, async (req, res) => {
   const eventId = String(req.params.eventId), actor = String(req.user!.id);
-  const event = await prisma.event.findFirst({ where: { id: eventId, userId: actor }, select: { id: true } });
+  const event = await prisma.event.findFirst({ where: { id: eventId, userId: actor, user: { role: { in: ["publisher", "admin"] } } }, select: { id: true } });
   if (!event) return res.status(403).json({ message: "No autorizado." });
   const [reviews, payments] = await Promise.all([
     prisma.organizerSettlementReview.findMany({ where: { eventId }, orderBy: { createdAt: "desc" }, select: { id: true, currency: true, amountCents: true, snapshotHash: true, createdAt: true } }),
