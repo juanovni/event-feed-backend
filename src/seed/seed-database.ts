@@ -1,80 +1,73 @@
-import prisma from '../prisma/client';
-import { initialData } from './seed';
+import prisma from "../prisma/client";
+import { generateSlug } from "../utils/generateSlug";
+import { initialData, seedOrganizerEmail } from "./seed";
 
 async function main() {
-  // 1. Borrar registros 
-  await prisma.$transaction([
-    prisma.organizerSettlementPayment.deleteMany(),
-    prisma.organizerSettlementReview.deleteMany(),
-    prisma.promoterPayment.deleteMany(),
-    prisma.promoterCommissionAdjustment.deleteMany(),
-    prisma.promoterAttribution.deleteMany(),
-    prisma.eventPromoter.deleteMany(),
-    prisma.ticketSettlement.deleteMany(),
-    prisma.paymentAttempt.deleteMany(),
-    prisma.ticketItem.deleteMany(),
-    prisma.ticket.deleteMany(),
-    prisma.eventTicketType.deleteMany(),
-    prisma.eventImage.deleteMany(),
-    prisma.notification.deleteMany(),
-    prisma.eventAttendance.deleteMany(),
-    prisma.eventInterest.deleteMany(),
-    prisma.follow.deleteMany(),
-    prisma.event.deleteMany(),
-    prisma.user.deleteMany(),
-    prisma.category.deleteMany(),
-  ]);
-
   const { users, categories, events } = initialData;
 
-  // Users
-  await prisma.user.createMany({
-    data: users
-  });
+  await prisma.$transaction(async tx => {
+    await tx.organizerSettlementPayment.deleteMany();
+    await tx.organizerSettlementReview.deleteMany();
+    await tx.promoterPayment.deleteMany();
+    await tx.promoterCommissionAdjustment.deleteMany();
+    await tx.promoterAttribution.deleteMany();
+    await tx.eventPromoter.deleteMany();
+    await tx.ticketSettlement.deleteMany();
+    await tx.paymentAttempt.deleteMany();
+    await tx.ticketItem.deleteMany();
+    await tx.ticket.deleteMany();
+    await tx.eventTicketType.deleteMany();
+    await tx.eventImage.deleteMany();
+    await tx.notification.deleteMany();
+    await tx.eventAttendance.deleteMany();
+    await tx.eventInterest.deleteMany();
+    await tx.follow.deleteMany();
+    await tx.event.deleteMany();
+    await tx.user.deleteMany();
+    await tx.category.deleteMany();
 
-  // Categories
-  const categoriesData = categories.map((name) => ({ name }));
-  await prisma.category.createMany({
-    data: categoriesData
-  });
+    await tx.user.createMany({ data: users });
+    await tx.category.createMany({ data: categories.map(name => ({ name })) });
 
-  const categoriesDB = await prisma.category.findMany();
-  const categoriesMap = categoriesDB.reduce((map, category) => {
-    map[category.name] = category.id;
-    return map;
-  }, {} as Record<string, string>); //<string=shirt, string=categoryID>
-
-  events.forEach(async (event) => {
-
-    const { category, ...rest } = event;
-
-    let userName = 'nicanorec';
-    if (event.category === 'Bar') {
-      userName = 'cantobar.ec';
-    }
-    const user = await prisma.user.findFirst({
+    const organizer = await tx.user.findUniqueOrThrow({
+      where: { email: seedOrganizerEmail },
       select: { id: true },
-      where: { username: userName }
     });
+    const categoriesByName = new Map(
+      (await tx.category.findMany()).map(category => [category.name, category.id]),
+    );
+    for (const { category, eventDate, endDate, ...event } of events) {
+      const categoryId = categoriesByName.get(category);
+      if (!categoryId) throw new Error(`Categoría del seed inexistente: ${category}`);
 
-    // if (!user) throw new Error("No se encontró el usuario");
-
-    /* const dbProduct = await prisma.event.create({
-      data: {
-        ...rest,
-        userId: user?.id,
-        categoryId: categoriesMap[category]
-      }
-    }) */
+      await tx.event.create({
+        data: {
+          ...event,
+          slug: generateSlug(event.title),
+          mediaType: "image",
+          currency: "USD",
+          location: event.venue ? `${event.venue}, ${event.city}` : event.city,
+          eventDate: new Date(eventDate),
+          endDate: new Date(endDate),
+          cost: 0,
+          attendees: 0,
+          userStatus: "none",
+          publicationStatus: "published",
+          userId: organizer.id,
+          categoryId,
+        },
+      });
+    }
   });
 
-  console.log('Seed ejecutado correctamente');
+  console.log(`Seed ejecutado correctamente. Eventos creados: ${events.length}.`);
 }
 
-
-(() => {
-
-  if (process.env.NODE_ENV === 'production') return;
-
-  main();
-})();
+if (process.env.NODE_ENV !== "production") {
+  void main()
+    .catch(error => {
+      console.error(error);
+      process.exitCode = 1;
+    })
+    .finally(() => prisma.$disconnect());
+}
