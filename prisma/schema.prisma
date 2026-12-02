@@ -526,3 +526,20 @@ model OrganizerAccessChange {
 
   @@index([email, createdAt])
 }
+
+enum WhatsAppInboundStatus {
+  pending
+  processing
+  processed
+  skipped
+  failed
+}
+
+model WhatsAppInboundMessage {
+  id         String                @id
+  payload    Json
+  receivedAt DateTime              @default(now())
+  status     WhatsAppInboundStatus @default(pending)
+
+  @@index([status, receivedAt])
+}

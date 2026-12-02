@@ -94,3 +94,14 @@ export const sendEventRegistrationTemplate = async (
   const data = await response.json();
   return { sent: true, data };
 };
+
+export async function sendWhatsAppText(to: string, body: string) {
+  if (!isWhatsAppConfigured()) throw new Error("WhatsApp no configurado.");
+  const response = await fetch(getWhatsAppUrl(), {
+    method: "POST",
+    headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body } }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error(`WhatsApp rechazó la respuesta: ${response.status}`);
+}
