@@ -64,6 +64,7 @@ model User {
   eventImages       EventImage[]
   categories        Category[]         @relation("UserCategories")
   verificationCodes VerificationCode[]
+  whatsappCheckoutVerifications WhatsAppCheckoutVerification[]
   accessAssignments EventAccessAssignment[]
   promoterAssignments EventPromoter[]
   promoterPayments PromoterPayment[] @relation("PromoterPaymentRecipient")
@@ -158,6 +159,7 @@ model Event {
   EventImage       EventImage[]
   EventAttendance  EventAttendance[]
   eventTicketTypes EventTicketType[]
+  whatsappCheckoutLinks WhatsAppCheckoutLink[]
   accessAssignments EventAccessAssignment[]
   promoters EventPromoter[]
   promoterPayments PromoterPayment[]
@@ -314,7 +316,14 @@ model EventAttendance {
   @@unique([userId, eventId]) // evita duplicados
 }
 
+enum TicketPurchaseChannel {
+  WEB
+  WHATSAPP
+}
+
 model Ticket {
+  purchaseChannel TicketPurchaseChannel @default(WEB)
+  whatsappConfirmation WhatsAppPurchaseConfirmation?
   id           String    @id @default(uuid())
   subTotal     Float
   tax          Float
@@ -541,5 +550,54 @@ model WhatsAppInboundMessage {
   receivedAt DateTime              @default(now())
   status     WhatsAppInboundStatus @default(pending)
 
+  checkoutLinks WhatsAppCheckoutLink[]
+
   @@index([status, receivedAt])
+}
+
+model WhatsAppCheckoutLink {
+  tokenHash        String                 @id
+  eventId          String
+  inboundMessageId String
+  expiresAt        DateTime
+  event            Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  inboundMessage   WhatsAppInboundMessage @relation(fields: [inboundMessageId], references: [id], onDelete: Cascade)
+
+  verifications WhatsAppCheckoutVerification[]
+
+  @@index([expiresAt])
+}
+
+model WhatsAppCheckoutVerification {
+  codeHash   String   @id
+  linkHash   String
+  userId     String
+  recipient  String
+  expiresAt  DateTime
+  verifiedAt DateTime?
+  consumedAt DateTime?
+  link       WhatsAppCheckoutLink @relation(fields: [linkHash], references: [tokenHash], onDelete: Cascade)
+  user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum WhatsAppConfirmationStatus {
+  awaitingPayment
+  pending
+  sending
+  sent
+  failed
+  skipped
+}
+
+model WhatsAppPurchaseConfirmation {
+  ticketId          String                     @id
+  recipient         String
+  verifiedAt        DateTime
+  status            WhatsAppConfirmationStatus @default(pending)
+  attempts          Int                        @default(0)
+  nextAttemptAt     DateTime                   @default(now())
+  providerMessageId String?
+  ticket            Ticket                     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
 }

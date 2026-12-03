@@ -95,13 +95,36 @@ export const sendEventRegistrationTemplate = async (
   return { sent: true, data };
 };
 
-export async function sendWhatsAppText(to: string, body: string) {
+export class WhatsAppSendRejected extends Error {
+  constructor(readonly status: number) {
+    super(`WhatsApp rechazó la respuesta: ${status}`);
+  }
+}
+
+export function sendWhatsAppText(to: string, body: string) {
+  return sendWhatsAppMessage(to, { type: "text", text: { body } });
+}
+
+export function sendWhatsAppPurchaseTemplate(to: string, name: string, language: string, ticketsUrl: string) {
+  return sendWhatsAppMessage(to, {
+    type: "template",
+    template: {
+      name, language: { code: language },
+      components: [{ type: "body", parameters: [{ type: "text", text: ticketsUrl }] }],
+    },
+  });
+}
+
+async function sendWhatsAppMessage(to: string, payload: object) {
   if (!isWhatsAppConfigured()) throw new Error("WhatsApp no configurado.");
   const response = await fetch(getWhatsAppUrl(), {
     method: "POST",
     headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body } }),
+    body: JSON.stringify({ messaging_product: "whatsapp", to, ...payload }),
     signal: AbortSignal.timeout(10000),
   });
-  if (!response.ok) throw new Error(`WhatsApp rechazó la respuesta: ${response.status}`);
+  if (!response.ok) throw new WhatsAppSendRejected(response.status);
+  const data = await response.json() as { messages?: { id?: string }[] };
+  return data.messages?.[0]?.id;
+
 }

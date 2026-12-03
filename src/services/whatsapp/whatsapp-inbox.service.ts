@@ -3,6 +3,9 @@ import prisma from "../../prisma/client";
 import { isWhatsAppConfigured, sendWhatsAppText } from "../notification/whatsapp.service";
 import { buildWhatsAppCatalogReply } from "./whatsapp-catalog.service";
 
+import { verifyWhatsAppCheckoutMessage } from "./whatsapp-checkout-verification.service";
+import { processWhatsAppConfirmations } from "./whatsapp-purchase-confirmation.service";
+
 const incomingMessage = z.object({
   from: z.string().regex(/^\d{5,20}$/),
   timestamp: z.string().regex(/^\d{1,12}$/),
@@ -32,8 +35,12 @@ export async function processWhatsAppInbox(appUrl: URL) {
     }
 
     try {
-      const reply = await buildWhatsAppCatalogReply(parsed.data.text.body, appUrl);
-      await sendWhatsAppText(parsed.data.from, reply);
+      const { from, text, timestamp } = parsed.data;
+      const verificationMessage = await verifyWhatsAppCheckoutMessage(from, text.body, Number(timestamp) * 1000);
+      if (!verificationMessage) {
+        const reply = await buildWhatsAppCatalogReply(text.body, appUrl, message.id);
+        await sendWhatsAppText(from, reply);
+      }
       await prisma.whatsAppInboundMessage.update({ where: { id: message.id }, data: { status: "processed" } });
     } catch {
       // An interrupted request can already have been accepted by Meta.
@@ -55,6 +62,7 @@ export function startWhatsAppInbox() {
   const poll = async () => {
     try {
       await processWhatsAppInbox(appUrl);
+      await processWhatsAppConfirmations(appUrl);
     } catch {
       console.error("No se pudo consultar la bandeja de WhatsApp.");
     } finally {

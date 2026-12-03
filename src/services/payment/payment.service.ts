@@ -3,6 +3,8 @@ import prisma from "../../prisma/client";
 import { z } from "zod";
 import { calculateSettlement, percentageCommission, settlementRates } from "../settlement/settlement.service";
 import { calculatePromoterCommission } from "./promoter-commission";
+import { consumeWhatsAppCheckoutVerification, WhatsAppCheckoutVerificationRequired } from "../whatsapp/whatsapp-checkout-verification.service";
+import { resolveTicketPurchaseChannel } from "../whatsapp/whatsapp-checkout-link.service";
 import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
 
 const billingSchema = z.object({
@@ -83,7 +85,7 @@ export async function quotePayment(items: PurchaseItem[]) {
   };
 }
 
-export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown) {
+export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown) {
   const config = configuration();
   if (!Array.isArray(items) || items.length === 0 || items.length > 20 ||
       items.some(item => !item || typeof item.eventId !== "string" ||
@@ -149,9 +151,15 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     const amounts = calculateSettlement(subtotal, tax, appliedRates, platformCommission, eligibleQuantity);
     const organizerId = event.userId;
     const commissionCents = promoter ? calculatePromoterCommission(promoter.commissionType!, promoter.commissionValue!, eligibleSubtotal, eligibleQuantity) : 0;
+    const purchaseChannel = await resolveTicketPurchaseChannel(tx, items[0].eventId, whatsappCheckoutToken);
+    if (whatsappVerificationCode !== undefined && purchaseChannel !== "WHATSAPP") {
+      throw new WhatsAppCheckoutVerificationRequired();
+    }
+    const verifiedChat = await consumeWhatsAppCheckoutVerification(tx, userId, whatsappCheckoutToken, whatsappVerificationCode);
     const ticket = await tx.ticket.create({
       data: {
-        userId, billingData: billing, termsVersion: "2026-11-26", termsAcceptedAt: new Date(), subTotal: subtotal / 100, tax: tax / 100, total: (subtotal + tax) / 100,
+        ...(verifiedChat ? { whatsappConfirmation: { create: { ...verifiedChat, status: "awaitingPayment" } } } : {}),
+        userId, purchaseChannel, billingData: billing, termsVersion: "2026-11-26", termsAcceptedAt: new Date(), subTotal: subtotal / 100, tax: tax / 100, total: (subtotal + tax) / 100,
         itemsInOrder: items.reduce((sum, item) => sum + item.quantity, 0),
         TicketItem: { create: items.map(item => ({
           eventId: item.eventId,
@@ -215,6 +223,10 @@ async function finalizePayment(paymentId: string, userId: string, transactionId:
     if (attempt.status !== "pending") throw new Error("La compra ya no está pendiente.");
     await tx.paymentAttempt.update({ where: { id: paymentId }, data: { status: "approved", providerId: transactionId } });
     await tx.ticket.update({ where: { id: attempt.ticketId }, data: { isPaid: true, paidAt: new Date(), transactionId } });
+    await tx.whatsAppPurchaseConfirmation.updateMany({
+      where: { ticketId: attempt.ticketId, status: "awaitingPayment" },
+      data: { status: "pending", nextAttemptAt: new Date() },
+    });
     for (const eventId of new Set(attempt.ticket.TicketItem.map(item => item.eventId))) {
       const created = await tx.eventAttendance.createMany({ data: [{ eventId, userId }], skipDuplicates: true });
       if (created.count) await tx.event.update({ where: { id: eventId }, data: { attendees: { increment: 1 } } });

@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
+import { issueWhatsAppCheckoutLinks } from "./whatsapp-checkout-link.service";
 
 const eventDateFormat = new Intl.DateTimeFormat("es-EC", {
   dateStyle: "full",
@@ -7,7 +8,7 @@ const eventDateFormat = new Intl.DateTimeFormat("es-EC", {
   timeZone: "America/Guayaquil",
 });
 
-export async function buildWhatsAppCatalogReply(text: string, appUrl: URL) {
+export async function buildWhatsAppCatalogReply(text: string, appUrl: URL, inboundMessageId: string) {
   const normalized = text.trim().replace(/[¿?¡!]+/g, "").slice(0, 150);
   if (/\b(cerca de m[ií]|cercanos)\b/iu.test(normalized)) {
     return "¿En qué ciudad o barrio quieres buscar eventos?";
@@ -33,16 +34,18 @@ export async function buildWhatsAppCatalogReply(text: string, appUrl: URL) {
         some: { quantity: { gt: 0 }, price: { gte: 0 }, OR: [{ validUntil: null }, { validUntil: { gt: now } }] },
       },
     },
-    select: { title: true, slug: true, eventDate: true, city: true, venue: true, location: true },
+    select: { id: true, title: true, slug: true, eventDate: true, city: true, venue: true, location: true },
     orderBy: [{ eventDate: "asc" }, { id: "asc" }],
     take: 3,
   });
 
   if (!events.length) return "No encontré eventos próximos con entradas disponibles. Prueba con otra ciudad o con el nombre del evento.";
 
-  return events.map(event => {
+  const tokens = await issueWhatsAppCheckoutLinks(events.map(event => event.id), inboundMessageId);
+  return events.map((event, index) => {
     const place = [event.venue, event.city].filter(Boolean).join(", ") || event.location;
     const url = new URL(`/p/${encodeURIComponent(event.slug)}`, appUrl);
+    url.searchParams.set("wa", tokens[index]);
     return `${event.title}\n📍 ${place}\n📅 ${eventDateFormat.format(event.eventDate)}\nVer evento y comprar: ${url.href}`;
   }).join("\n\n");
 }

@@ -13,14 +13,14 @@
 
 ## 3. Detalle y compra con cuenta
 
-- [ ] 3.1 Agregar enlaces efímeros y origen validado en servidor. Verificar migración, expiración y clasificación del enlace del asistente frente al enlace público.
+- [x] 3.1 Agregar enlaces efímeros y origen validado en servidor. Verificar migración, expiración y clasificación del enlace del asistente frente al enlace público.
 - [ ] 3.2 Integrar el enlace en el detalle de Next.js y reutilizar el checkout autenticado. Verificar que login y registro retoman evento, tipo, cantidad y origen, que la vista previa no consume el enlace y que los cambios de precio o stock se revalidan.
 - [ ] 3.3 Reutilizar la preparación de pago con una clave de idempotencia vinculada al intento. Verificar doble clic, fallo de preparación y concurrencia por la última entrada.
 
 ## 4. Confirmación y entradas
 
 - [ ] 4.1 Implementar el retorno en servidor y la conciliación validada con PayPhone. Verificar importe y moneda incorrectos, solicitudes repetidas y liberación única de stock ante un estado definitivo.
-- [ ] 4.2 Vincular la compra al chat verificado y despachar la confirmación tras verificar el pago. Probar un enlace reenviado, reintentos, caída de Meta y plantilla fuera de la ventana de atención.
+- [x] 4.2 Vincular la compra al chat verificado y despachar la confirmación tras verificar el pago. Probar un enlace reenviado, reintentos, caída de Meta y plantilla fuera de la ventana de atención.
 - [ ] 4.3 Añadir pantalla de resultado, botón Volver a WhatsApp y enlace a «Mis entradas» de la cuenta compradora. Verificar que un enlace reenviado no expone la compra ni los QR.
 
 ## 5. Verificación del piloto
