@@ -405,8 +405,15 @@ model PaymentAttempt {
   ticket          Ticket   @relation(fields: [ticketId], references: [id])
   providerId      String?  @unique
   status          String   @default("pending")
+  checkoutKey            String?   @unique
+  preparationFingerprint String?
+  paymentPageUrl          String?
+  abandonAfter          DateTime?
+  confirmationStartedAt DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+
+  @@index([status, abandonAfter])
 }
 
 model TicketSettlement {
@@ -600,4 +607,12 @@ model WhatsAppPurchaseConfirmation {
   ticket            Ticket                     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
   @@index([status, nextAttemptAt])
+}
+
+model WhatsAppCatalogContext {
+  contactHash String   @id
+  filters     Json
+  expiresAt   DateTime
+
+  @@index([expiresAt])
 }

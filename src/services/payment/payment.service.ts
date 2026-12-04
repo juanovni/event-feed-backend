@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 import prisma from "../../prisma/client";
 import { z } from "zod";
 import { calculateSettlement, percentageCommission, settlementRates } from "../settlement/settlement.service";
@@ -6,6 +6,12 @@ import { calculatePromoterCommission } from "./promoter-commission";
 import { consumeWhatsAppCheckoutVerification, WhatsAppCheckoutVerificationRequired } from "../whatsapp/whatsapp-checkout-verification.service";
 import { resolveTicketPurchaseChannel } from "../whatsapp/whatsapp-checkout-link.service";
 import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
+
+import {
+  findExistingPreparation, PaymentPreparationConflict, preparationDigest, reusePreparation,
+} from "./payment-preparation.service";
+
+class PayPhonePreparationRejected extends Error {}
 
 const billingSchema = z.object({
   name: z.string().trim().min(1).max(150),
@@ -38,6 +44,18 @@ function configuration() {
   return { token: PAYPHONE_TOKEN, storeId: PAYPHONE_STORE_ID, responseUrl: responseUrl.href, currency: PAYPHONE_CURRENCY, taxRate };
 }
 
+function localAbandonmentSeconds() {
+  const seconds = Number(process.env.PAYPHONE_LOCAL_ABANDON_AFTER_SECONDS);
+  if (process.env.NODE_ENV !== "development" || !Number.isSafeInteger(seconds) || seconds < 30) return;
+  const localHost = (value?: string) => value && URL.canParse(value)
+    && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(value).hostname);
+  if (localHost(process.env.DATABASE_URL) && localHost(process.env.PAYPHONE_RESPONSE_URL)) return seconds;
+}
+
+function cancellationProof(token: string, paymentId: string) {
+  return createHmac("sha256", token).update(`payphone-button-cancel:${paymentId}`).digest();
+}
+
 async function requestPayphone(path: string, token: string, body: object) {
   const response = await fetch(`https://pay.payphonetodoesposible.com/api/button/${path}`, {
     method: "POST",
@@ -45,7 +63,13 @@ async function requestPayphone(path: string, token: string, body: object) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
   });
-  if (!response.ok) throw new Error("PayPhone no pudo procesar la solicitud.");
+  if (!response.ok) {
+    if (path === "Prepare" && response.status === 400) {
+      const error = await response.json().catch(() => null);
+      if (error?.errorCode === 800) throw new PayPhonePreparationRejected();
+    }
+    throw new Error("PayPhone no pudo procesar la solicitud.");
+  }
   return await response.json() as Record<string, any>;
 }
 
@@ -85,7 +109,7 @@ export async function quotePayment(items: PurchaseItem[]) {
   };
 }
 
-export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown) {
+export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown, idempotencyKey?: unknown) {
   const config = configuration();
   if (!Array.isArray(items) || items.length === 0 || items.length > 20 ||
       items.some(item => !item || typeof item.eventId !== "string" ||
@@ -98,10 +122,25 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
 
   if (termsAccepted !== true) throw new Error("Debes aceptar los términos y condiciones.");
   if (promoterCode !== undefined && (typeof promoterCode !== "string" || !promoterCode.trim() || promoterCode.trim().length > 64)) throw new Error("Código de promotor inválido.");
+  if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !z.uuid().safeParse(idempotencyKey).success)) {
+    throw new PaymentPreparationConflict("INVALID_CHECKOUT_KEY", "La clave de compra es inválida.");
+  }
+  if (expectedTotal !== undefined && (!Number.isSafeInteger(expectedTotal) || Number(expectedTotal) < 0)) {
+    throw new Error("El precio de compra no es válido.");
+  }
   const billing = billingSchema.parse(billingData);
+  const checkoutKey = idempotencyKey ? preparationDigest([userId, idempotencyKey.toLowerCase()]) : undefined;
+  const fingerprint = preparationDigest({
+    items: items.map(({ eventId, eventTicketTypeId, quantity }) => ({ eventId, eventTicketTypeId, quantity }))
+      .sort((a, b) => a.eventTicketTypeId.localeCompare(b.eventTicketTypeId)),
+    expectedTotal, billing, promoterCode: typeof promoterCode === "string" ? promoterCode.trim() : undefined,
+    whatsappCheckoutToken, whatsappVerificationCode,
+  });
   const rates = await settlementRates();
   const paymentId = randomUUID();
   const purchase = await prisma.$transaction(async tx => {
+    const existing = await findExistingPreparation(tx, userId, items[0].eventId, checkoutKey, fingerprint);
+    if (existing) return { existing } as const;
     let promoter: { id: string; commissionType: string | null; commissionValue: number | null } | null = null;
     if (typeof promoterCode === "string") {
       const locked = await tx.$queryRaw<{ id: string; commissionType: string | null; commissionValue: number | null }[]>`SELECT "id", "commissionType", "commissionValue" FROM "EventPromoter" WHERE "eventId" = ${items[0].eventId} AND "code" = ${promoterCode.trim()} AND "status" = 'accepted' AND "commissionType" IS NOT NULL AND "commissionValue" IS NOT NULL FOR UPDATE`;
@@ -156,6 +195,8 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
       throw new WhatsAppCheckoutVerificationRequired();
     }
     const verifiedChat = await consumeWhatsAppCheckoutVerification(tx, userId, whatsappCheckoutToken, whatsappVerificationCode);
+    const reservationSeconds = subtotal > 0 ? localAbandonmentSeconds() : undefined;
+    const abandonAfter = reservationSeconds ? new Date(Date.now() + reservationSeconds * 1000) : undefined;
     const ticket = await tx.ticket.create({
       data: {
         ...(verifiedChat ? { whatsappConfirmation: { create: { ...verifiedChat, status: "awaitingPayment" } } } : {}),
@@ -167,7 +208,7 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
           quantity: item.quantity,
           price: types.find(type => type.id === item.eventTicketTypeId)!.price,
         })) },
-        payment: { create: { id: paymentId } },
+        payment: { create: { id: paymentId, abandonAfter, checkoutKey, preparationFingerprint: fingerprint } },
         ...(promoter ? { promoterAttribution: { create: { promoterId: promoter.id, commissionType: promoter.commissionType!, commissionValue: promoter.commissionValue!, eligibleSubtotalCents: eligibleSubtotal, eligibleQuantity, commissionCents } } } : {}),
         settlement: { create: {
           organizerId,
@@ -185,30 +226,53 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
         } },
       },
     });
-    return { ticket, subtotal, tax };
+    return { ticket, subtotal, tax } as const;
   });
 
+  if (purchase.existing) return reusePreparation(purchase.existing);
   if (purchase.subtotal === 0) {
     await finalizePayment(paymentId, userId, null);
     return { status: "approved", ticketId: purchase.ticket.id };
   }
 
-  const response = await requestPayphone("Prepare", config.token, {
-    amount: purchase.subtotal + purchase.tax,
-    amountWithTax: purchase.subtotal,
-    amountWithoutTax: 0,
-    tax: purchase.tax,
-    currency: config.currency,
-    clientTransactionId: paymentId,
-    storeId: config.storeId,
-    responseUrl: config.responseUrl,
-    reference: `Ticket ${purchase.ticket.id}`,
-  });
-  const paymentUrl = new URL(response.payWithCard);
-  if (paymentUrl.protocol !== "https:" || paymentUrl.hostname !== "pay.payphonetodoesposible.com") {
-    throw new Error("La dirección de pago no es válida.");
+  const cancellationUrl = new URL(config.responseUrl);
+  cancellationUrl.searchParams.set("return", "cancel");
+  cancellationUrl.searchParams.set("checkoutAttempt", paymentId);
+  cancellationUrl.searchParams.set("cancelProof", cancellationProof(config.token, paymentId).toString("hex"));
+
+  let paymentUrl: URL;
+  try {
+    const response = await requestPayphone("Prepare", config.token, {
+      amount: purchase.subtotal + purchase.tax,
+      amountWithTax: purchase.subtotal,
+      amountWithoutTax: 0,
+      tax: purchase.tax,
+      currency: config.currency,
+      clientTransactionId: paymentId,
+      storeId: config.storeId,
+      responseUrl: config.responseUrl,
+      cancellationUrl: cancellationUrl.href,
+      reference: `Ticket ${purchase.ticket.id}`,
+    });
+    paymentUrl = new URL(response.payWithCard);
+    if (paymentUrl.origin !== "https://pay.payphonetodoesposible.com" || paymentUrl.username || paymentUrl.password) {
+      throw new Error("La dirección de pago no es válida.");
+    }
+  } catch (error) {
+    if (error instanceof PayPhonePreparationRejected) {
+      await releasePendingPayment(paymentId, { status: "canceled", userId });
+      throw new PaymentPreparationConflict("CHECKOUT_REJECTED", "PayPhone rechazó la solicitud. Puedes iniciar una compra nueva.");
+    }
+    throw new PaymentPreparationConflict("CHECKOUT_PREPARING", "No se pudo confirmar la preparación del pago. Reintenta con este mismo checkout.");
   }
-  return { paymentUrl: paymentUrl.href };
+  const saved = await prisma.paymentAttempt.updateMany({
+    where: { id: paymentId, status: "pending" },
+    data: { paymentPageUrl: paymentUrl.href },
+  });
+  if (!saved.count) {
+    throw new PaymentPreparationConflict("CHECKOUT_CLOSED", "El intento terminó. Vuelve a iniciar la compra.");
+  }
+  return { paymentUrl: paymentUrl.href, attemptId: paymentId };
 }
 
 async function finalizePayment(paymentId: string, userId: string, transactionId: string | null) {
@@ -235,13 +299,96 @@ async function finalizePayment(paymentId: string, userId: string, transactionId:
   });
 }
 
-export async function confirmPayment(userId: string, id: unknown, clientTransactionId: unknown) {
+async function releasePendingPayment(
+  paymentId: string,
+  resolution: { status: "canceled"; userId: string; isFormExit?: boolean } | { status: "abandoned" },
+) {
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${paymentId}))`;
+    const attempt = await tx.paymentAttempt.findUnique({
+      where: { id: paymentId },
+      include: { ticket: { include: { TicketItem: true } } },
+    });
+    if (!attempt || (resolution.status === "canceled" && attempt.ticket.userId !== resolution.userId)) {
+      if (resolution.status === "abandoned") return { status: "missing" };
+      throw new Error("Compra no encontrada.");
+    }
+    if (attempt.status === "approved" || attempt.ticket.isPaid) {
+      return { status: "approved", ticketId: attempt.ticketId };
+    }
+    if (attempt.status !== "pending") return { status: attempt.status };
+
+    if (resolution.status === "abandoned" &&
+        (!attempt.abandonAfter || attempt.abandonAfter > new Date() || attempt.confirmationStartedAt)) {
+      return { status: "pending" };
+    }
+    if (resolution.status === "canceled" && resolution.isFormExit && attempt.confirmationStartedAt) {
+      return { status: "pending" };
+    }
+    // Match the order used to reserve ticket types in checkout.
+    await tx.paymentAttempt.update({ where: { id: paymentId }, data: { status: resolution.status } });
+    for (const item of [...attempt.ticket.TicketItem].sort((a, b) =>
+      (a.eventTicketTypeId ?? "").localeCompare(b.eventTicketTypeId ?? ""))) {
+      if (item.eventTicketTypeId) await tx.eventTicketType.update({
+        where: { id: item.eventTicketTypeId }, data: { quantity: { increment: item.quantity } },
+      });
+    }
+    await tx.whatsAppPurchaseConfirmation.updateMany({
+      where: { ticketId: attempt.ticketId, status: "awaitingPayment" },
+      data: { status: "skipped" },
+    });
+    return { status: resolution.status };
+  });
+}
+
+export async function abandonExpiredLocalPayments() {
+  if (!localAbandonmentSeconds()) return;
+  const attempts = await prisma.paymentAttempt.findMany({
+    where: { status: "pending", abandonAfter: { lte: new Date() }, confirmationStartedAt: null },
+    orderBy: [{ abandonAfter: "asc" }, { id: "asc" }],
+    take: 20,
+    select: { id: true },
+  });
+  for (const attempt of attempts) {
+    try {
+      await releasePendingPayment(attempt.id, { status: "abandoned" });
+    } catch {
+      console.error("No se pudo liberar una reserva de pago de prueba.");
+    }
+  }
+}
+
+export function startLocalPaymentAbandonment() {
+  if (!localAbandonmentSeconds()) return;
+  const poll = async () => {
+    try {
+      await abandonExpiredLocalPayments();
+    } catch {
+      console.error("No se pudieron consultar las reservas de pago de prueba.");
+    } finally {
+      setTimeout(poll, 5000).unref();
+    }
+  };
+  void poll();
+}
+
+export async function confirmPayment(userId: string, id: unknown, clientTransactionId: unknown, cancelProof?: unknown) {
+  if (id === "0" || id === 0) {
+    const token = process.env.PAYPHONE_TOKEN;
+    if (!token || typeof clientTransactionId !== "string" || !z.uuid().safeParse(clientTransactionId).success ||
+        typeof cancelProof !== "string" || !/^[a-f0-9]{64}$/.test(cancelProof) ||
+        !timingSafeEqual(cancellationProof(token, clientTransactionId), Buffer.from(cancelProof, "hex"))) {
+      throw new Error("No se pudo comprobar el retorno de cancelación.");
+    }
+    return releasePendingPayment(clientTransactionId, { status: "canceled", userId, isFormExit: true });
+  }
   if (typeof clientTransactionId !== "string" || !/^[0-9a-f-]{36}$/i.test(clientTransactionId) ||
       !/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) {
     throw new Error("Datos de pago inválidos.");
   }
   const attempt = await prisma.paymentAttempt.findUnique({
-    where: { id: clientTransactionId }, include: { ticket: { include: { settlement: true } } },
+    where: { id: clientTransactionId },
+    include: { ticket: { select: { userId: true, total: true, settlement: { select: { currency: true } } } } },
   });
   if (!attempt || attempt.ticket.userId !== userId) throw new Error("Compra no encontrada.");
   if (attempt.status === "approved") {
@@ -250,6 +397,27 @@ export async function confirmPayment(userId: string, id: unknown, clientTransact
   }
   if (attempt.status !== "pending") return { status: attempt.status };
   const config = configuration();
+  if (attempt.abandonAfter) {
+    // Persist before contacting PayPhone. A timeout can hide an accepted confirmation.
+    const canConfirm = await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${clientTransactionId}))`;
+      const claimed = await tx.paymentAttempt.updateMany({
+        where: { id: clientTransactionId, status: "pending" },
+        data: { confirmationStartedAt: new Date() },
+      });
+      return claimed.count === 1;
+    });
+    if (!canConfirm) {
+      const current = await prisma.paymentAttempt.findUnique({
+        where: { id: clientTransactionId }, select: { status: true, providerId: true, ticketId: true },
+      });
+      if (current?.status === "approved" && current.providerId === String(id)) {
+        return { status: "approved", ticketId: current.ticketId };
+      }
+      if (current?.status === "abandoned" || current?.status === "canceled") return { status: current.status };
+      throw new Error("La compra ya no se puede confirmar.");
+    }
+  }
   const result = await requestPayphone("V2/Confirm", config.token, {
     id: Number(id), clientTxId: clientTransactionId,
   });
@@ -262,20 +430,7 @@ export async function confirmPayment(userId: string, id: unknown, clientTransact
     return finalizePayment(clientTransactionId, userId, String(id));
   }
   if (result.statusCode === 2 && result.transactionStatus === "Canceled") {
-    await prisma.$transaction(async tx => {
-      const changed = await tx.paymentAttempt.updateMany({
-        where: { id: clientTransactionId, status: "pending" }, data: { status: "canceled" },
-      });
-      if (changed.count) {
-        const items = await tx.ticketItem.findMany({ where: { ticketId: attempt.ticketId } });
-        for (const item of items) {
-          if (item.eventTicketTypeId) await tx.eventTicketType.update({
-            where: { id: item.eventTicketTypeId }, data: { quantity: { increment: item.quantity } },
-          });
-        }
-      }
-    });
-    return { status: "canceled" };
+    return releasePendingPayment(clientTransactionId, { status: "canceled", userId });
   }
   throw new Error("El estado del pago no es definitivo.");
 }
