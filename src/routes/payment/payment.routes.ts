@@ -33,7 +33,7 @@ router.post("/quote", authenticate, async (req, res) => {
 router.post("/prepare", authenticate, async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
-    return res.status(201).json(await preparePayment(String(req.user!.id), req.body.items, req.body.expectedTotal, req.body.billingData, req.body.termsAccepted, req.body.promoterCode, req.body.whatsappCheckoutToken, req.body.whatsappVerificationCode, req.get("Idempotency-Key")));
+    return res.status(201).json(await preparePayment(String(req.user!.id), req.body.items, req.body.expectedTotal, req.body.billingData, req.body.termsAccepted, req.body.promoterCode, req.body.whatsappCheckoutToken, req.body.whatsappVerificationCode, req.get("Idempotency-Key"), req.body.eventSocialShareCode));
   } catch (error) {
     if (error instanceof WhatsAppCheckoutVerificationRequired) {
       return res.status(409).json({ code: "WHATSAPP_VERIFICATION_REQUIRED", message: "Envía el mensaje de verificación en WhatsApp y vuelve a intentarlo." });

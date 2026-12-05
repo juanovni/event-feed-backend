@@ -54,6 +54,7 @@ model User {
   role      Role     @default(user)
   createdAt DateTime @default(now())
   Event     Event[]
+  eventSocialShares EventSocialShare[]
 
   following         Follow[]           @relation("FollowingRelation")
   followers         Follow[]           @relation("FollowerRelation")
@@ -160,6 +161,7 @@ model Event {
   EventAttendance  EventAttendance[]
   eventTicketTypes EventTicketType[]
   whatsappCheckoutLinks WhatsAppCheckoutLink[]
+  socialShares EventSocialShare[]
   accessAssignments EventAccessAssignment[]
   promoters EventPromoter[]
   promoterPayments PromoterPayment[]
@@ -323,6 +325,8 @@ enum TicketPurchaseChannel {
 
 model Ticket {
   purchaseChannel TicketPurchaseChannel @default(WEB)
+  eventSocialShareId String?
+  eventSocialShare EventSocialShare? @relation(fields: [eventSocialShareId], references: [id], onDelete: SetNull)
   whatsappConfirmation WhatsAppPurchaseConfirmation?
   id           String    @id @default(uuid())
   subTotal     Float
@@ -347,6 +351,8 @@ model Ticket {
   payment       PaymentAttempt?
   settlement    TicketSettlement?
   promoterAttribution PromoterAttribution?
+
+  @@index([eventSocialShareId, isPaid])
 }
 
 model PromoterAttribution {
@@ -615,4 +621,27 @@ model WhatsAppCatalogContext {
   expiresAt   DateTime
 
   @@index([expiresAt])
+}
+
+model EventSocialShare {
+  id        String   @id @default(uuid())
+  eventId   String
+  ownerId   String
+  createdAt DateTime @default(now())
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  visits    EventSocialShareVisit[]
+  purchases Ticket[]
+
+  @@unique([ownerId, eventId])
+  @@index([eventId])
+}
+
+model EventSocialShareVisit {
+  shareId   String
+  visitorId String
+  createdAt DateTime @default(now())
+  share     EventSocialShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  @@id([shareId, visitorId])
 }

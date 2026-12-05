@@ -20,6 +20,8 @@ import { authenticate, optionalAuth } from "../../middlewares/auth";
 import prisma from "../../prisma/client";
 import { Prisma } from "@prisma/client";
 
+import { getEventSocialShare, recordEventSocialShareVisit } from "../../services/event/event-social-share.service";
+
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -87,6 +89,17 @@ router.use("/:eventId", async (req, res, next) => {
   });
   if (!event) return res.status(404).json({ message: "Evento no encontrado." });
   next();
+});
+
+router.post("/:eventId/social-share", authenticate, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const share = await getEventSocialShare(String(req.user!.id), String(req.params.eventId));
+  return share ? res.json(share) : res.sendStatus(404);
+});
+
+router.post("/:eventId/social-share/visit", async (req, res) => {
+  await recordEventSocialShareVisit(String(req.params.eventId), req.body?.code, req.body?.visitorId);
+  return res.sendStatus(204);
 });
 
 router.post("/:eventId/toggle-interest", authenticate, toggleInterestHandler);

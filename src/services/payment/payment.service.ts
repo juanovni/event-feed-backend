@@ -1,5 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 import prisma from "../../prisma/client";
+import { resolveEventSocialShare } from "../event/event-social-share.service";
 import { z } from "zod";
 import { calculateSettlement, percentageCommission, settlementRates } from "../settlement/settlement.service";
 import { calculatePromoterCommission } from "./promoter-commission";
@@ -109,7 +110,7 @@ export async function quotePayment(items: PurchaseItem[]) {
   };
 }
 
-export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown, idempotencyKey?: unknown) {
+export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown, idempotencyKey?: unknown, eventSocialShareCode?: unknown) {
   const config = configuration();
   if (!Array.isArray(items) || items.length === 0 || items.length > 20 ||
       items.some(item => !item || typeof item.eventId !== "string" ||
@@ -197,10 +198,11 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     const verifiedChat = await consumeWhatsAppCheckoutVerification(tx, userId, whatsappCheckoutToken, whatsappVerificationCode);
     const reservationSeconds = subtotal > 0 ? localAbandonmentSeconds() : undefined;
     const abandonAfter = reservationSeconds ? new Date(Date.now() + reservationSeconds * 1000) : undefined;
+    const eventSocialShareId = await resolveEventSocialShare(tx, userId, event.id, eventSocialShareCode);
     const ticket = await tx.ticket.create({
       data: {
         ...(verifiedChat ? { whatsappConfirmation: { create: { ...verifiedChat, status: "awaitingPayment" } } } : {}),
-        userId, purchaseChannel, billingData: billing, termsVersion: "2026-11-26", termsAcceptedAt: new Date(), subTotal: subtotal / 100, tax: tax / 100, total: (subtotal + tax) / 100,
+        userId, purchaseChannel, eventSocialShareId, billingData: billing, termsVersion: "2026-11-26", termsAcceptedAt: new Date(), subTotal: subtotal / 100, tax: tax / 100, total: (subtotal + tax) / 100,
         itemsInOrder: items.reduce((sum, item) => sum + item.quantity, 0),
         TicketItem: { create: items.map(item => ({
           eventId: item.eventId,
