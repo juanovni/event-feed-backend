@@ -13,6 +13,15 @@ const eventDateFormat = new Intl.DateTimeFormat("es-EC", {
   timeStyle: "short",
   timeZone: "America/Guayaquil",
 });
+const templateDateFormat = new Intl.DateTimeFormat("es-EC", {
+  dateStyle: "full", timeZone: "America/Guayaquil",
+});
+const templateTimeFormat = new Intl.DateTimeFormat("es-EC", {
+  timeStyle: "short", timeZone: "America/Guayaquil",
+});
+const carouselDateFormat = new Intl.DateTimeFormat("es-EC", {
+  day: "numeric", month: "short", timeZone: "America/Guayaquil",
+});
 const usd = new Intl.NumberFormat("es-EC", { style: "currency", currency: "USD" });
 const contextLifetimeMs = 30 * 60 * 1000;
 
@@ -78,7 +87,7 @@ async function findCatalogEvents(filters: CatalogFilters, now: Date) {
       eventTicketTypes: { some: activeTicket },
     },
     select: {
-      id: true, slug: true, title: true, eventDate: true, city: true, venue: true, location: true, lat: true, log: true,
+      id: true, slug: true, title: true, mediaType: true, mediaUrl: true, eventDate: true, city: true, venue: true, location: true, lat: true, log: true,
       eventTicketTypes: { where: activeTicket, orderBy: { price: "asc" }, take: 1, select: { price: true } },
     },
     orderBy: [{ eventDate: "asc" }, { id: "asc" }],
@@ -121,16 +130,63 @@ export async function buildWhatsAppCatalogReply(
   }
 
   const tokens = await issueWhatsAppCheckoutLinks(events.map(event => event.id), inboundMessageId);
-  return events.map((event, index) => {
+  const results = events.map((event, index) => {
     const place = ([event.venue, event.city].filter(Boolean).join(", ") || event.location).slice(0, 180);
     const url = new URL(`/p/${encodeURIComponent(event.slug)}`, appUrl);
     url.searchParams.set("wa", tokens[index]);
-    return [
+    const text = [
       event.title.slice(0, 180),
       `📍 ${place}${event.distance !== undefined ? ` · ${event.distance.toFixed(1)} km` : ""}`,
       `📅 ${eventDateFormat.format(event.eventDate)}`,
       event.cents === undefined ? "" : event.cents === 0 ? "🎟️ Gratis" : `🎟️ Desde ${usd.format(event.cents / 100)} (IVA incluido)`,
       `Ver evento y comprar: ${url.href}`,
     ].filter(Boolean).join("\n");
-  }).join("\n\n");
+    return { text, event, place, url };
+  });
+  const text = results.map(result => result.text).join("\n\n");
+  const carousel = results.length > 1;
+  const approvedCardCount = Number(process.env.WHATSAPP_CAROUSEL_TEMPLATE_CARD_COUNT ?? "3");
+  if (carousel && results.length !== approvedCardCount) {
+    if (process.env.WHATSAPP_CAROUSEL_TEMPLATE_NAME) {
+      console.info("Carrusel de WhatsApp omitido: la cantidad de resultados difiere de la plantilla.", {
+        results: results.length, approvedCardCount,
+      });
+    }
+    return text;
+  }
+  const prefix = (carousel
+    ? process.env.WHATSAPP_CAROUSEL_TEMPLATE_URL_PREFIX
+    : process.env.WHATSAPP_EVENT_TEMPLATE_URL_PREFIX) ?? "https://thenextticket.com/p/";
+
+  const cards = results.flatMap(({ event, place, url }) => {
+    const image = event.mediaType === "image" && URL.canParse(event.mediaUrl, appUrl)
+      ? new URL(event.mediaUrl, appUrl) : undefined;
+    if (!image || image.protocol !== "https:" || !place || event.cents === undefined || event.cents === 0
+      || !prefix || !url.href.startsWith(prefix)) return [];
+
+    const price = usd.format(event.cents / 100);
+    const time = templateTimeFormat.format(event.eventDate);
+    const parameters = carousel
+      ? [event.title.slice(0, 180), place, `${carouselDateFormat.format(event.eventDate)} · ${time}`, price]
+      : [event.title.slice(0, 180), place, templateDateFormat.format(event.eventDate), time, `${price} (IVA incluido)`];
+    return [{
+      imageUrl: image.href,
+      parameters: parameters.map(value => value.replace(/\s+/g, " ").trim()),
+      urlSuffix: url.href.slice(prefix.length),
+    }];
+  });
+
+  if (cards.length !== results.length) {
+    if (carousel && process.env.WHATSAPP_CAROUSEL_TEMPLATE_NAME) {
+      console.warn("Carrusel de WhatsApp omitido: resultados incompatibles con la plantilla.", {
+        results: results.length, eligibleCards: cards.length,
+      });
+    }
+    return text;
+  }
+  if (!carousel) return { kind: "event" as const, text, ...cards[0] };
+
+  const cities = [...new Set(events.map(event => event.city?.trim()).filter(Boolean))];
+  const place = filters.place ?? (cities.length === 1 ? cities[0] : undefined) ?? "tu zona";
+  return { kind: "carousel" as const, text, place: place.replace(/\s+/g, " "), cards };
 }

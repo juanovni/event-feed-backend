@@ -27,3 +27,25 @@
 
 - [ ] 5.1 Ejecutar un recorrido móvil desde una dirección en WhatsApp hasta el detalle, pago, confirmación y retorno al chat. Repetir con cancelación y con cierre del navegador antes del retorno.
 - [ ] 5.2 Comparar una compra confirmada por enlace del asistente y otra por enlace público, con sus canales, historial, precios, atribución a promotores y liquidación. Desactivar el canal durante una compra de prueba y comprobar que la confirmación pendiente se procesa.
+
+## Evidencia de pruebas manuales confirmadas
+
+| Tareas | Prueba | Resultado observado |
+| --- | --- | --- |
+| 1.2, 2.3 | Mensajes de texto y ubicación compartida en WhatsApp | El asistente respondió a texto, solicitó ubicación al recibir «Eventos cerca de mí» y devolvió un evento con distancia al recibir la ubicación. |
+| 2.2, 2.3 | Ciudad, barrio y presupuesto en mensajes sucesivos | «Eventos en Guayaquil» devolvió dos eventos. «Cerca de La Aurora» devolvió Masico Hallowen. «Hasta $20» mostró ambos eventos y «Hasta $10» devolvió el mensaje de sin resultados. |
+| 3.2, 5.1 | Checkout desde un enlace del asistente | Se realizó una compra de prueba de Masico Hallowen desde el detalle local conservando el parámetro `wa`. |
+| 3.3 | Doble clic al iniciar el pago | El botón bloqueó el segundo clic. |
+| 1.1, 4.2 | Pago de prueba con retorno y confirmación por WhatsApp | Se completó el pago de prueba y el chat recibió «Tu compra fue confirmada» con el enlace a Mis entradas. |
+| 1.1, 4.1 | Cancelación con la X del formulario de PayPhone | PayPhone devolvió `id=0`. Tras el ajuste, se comprobó que el cupo reservado volvió al inventario. |
+| 1.1, 5.1 | Cierre de la pestaña sin completar el pago | Masico Hallowen pasó de 39 a 38 cupos al reservar y volvió a 39 después del plazo de abandono local. |
+| 5.2 | Comparación inicial de canales | Se realizaron pruebas desde un enlace del asistente y desde la web. Se confirmó que ambas aparecían en la revisión. |
+
+| 1.2, 2.3 | Plantilla `event_recommendation` con un resultado | WhatsApp mostró la tarjeta de Masico Hallowen con imagen, lugar, fecha, hora y precio con IVA. |
+
+| 1.2, 2.3 | Carrusel `events_carousel` con tres resultados | El chat mostró tres tarjetas de eventos con imagen y botón de compra. |
+| 1.2, 4.2 | Plantilla `purchase_confirmed` tras un pago de prueba | El comprador confirmó la recepción de la plantilla después de verificar el chat y completar la compra. |
+
+| 1.1, 4.1, 5.1 | Pago de prueba con backend detenido y retorno fallido | El intento local de Rolkss2 por $25 quedó abandonado, sin confirmación iniciada ni entradas emitidas. El intento se originó en WEB y no tuvo registro de envío por WhatsApp. Queda por comprobar el estado final de la transacción 94529658 en PayPhone. |
+
+Soporte de PayPhone indicó que, si el comprador completa el pago y TheNextTicket pierde el retorno sin confirmar la transacción, esta queda anulada. Pendiente de validar de punta a punta en modo prueba: comprobar la anulación en PayPhone, que TheNextTicket no emita entradas ni envíe confirmación, y que el cupo se libere una sola vez. La recuperación del cupo por abandono local ya se comprobó con el cierre antes de pagar.

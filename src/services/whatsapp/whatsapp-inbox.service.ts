@@ -1,6 +1,6 @@
 import { z } from "zod";
 import prisma from "../../prisma/client";
-import { isWhatsAppConfigured, sendWhatsAppText } from "../notification/whatsapp.service";
+import { isWhatsAppConfigured, sendWhatsAppCarouselTemplate, sendWhatsAppImageTemplate, sendWhatsAppText, WHATSAPP_EXPLORE_EVENTS, WHATSAPP_PURCHASE_HELP, WhatsAppSendRejected } from "../notification/whatsapp.service";
 import { coordinatesSchema } from "./whatsapp-catalog-filters";
 import { buildWhatsAppCatalogReply } from "./whatsapp-catalog.service";
 
@@ -14,6 +14,7 @@ const messageMetadata = z.object({
 const incomingMessage = z.discriminatedUnion("type", [
   messageMetadata.extend({ type: z.literal("text"), text: z.object({ body: z.string().min(1) }) }),
   messageMetadata.extend({ type: z.literal("location"), location: coordinatesSchema }),
+  messageMetadata.extend({ type: z.literal("button"), button: z.object({ payload: z.enum([WHATSAPP_EXPLORE_EVENTS, WHATSAPP_PURCHASE_HELP]) }) }),
 ]);
 const replyWindowMs = 24 * 60 * 60 * 1000;
 
@@ -44,10 +45,42 @@ export async function processWhatsAppInbox(appUrl: URL) {
       const { from, timestamp } = parsed.data;
       const verificationMessage = parsed.data.type === "text"
         && await verifyWhatsAppCheckoutMessage(from, parsed.data.text.body, Number(timestamp) * 1000);
-      if (!verificationMessage) {
-        const input = parsed.data.type === "text" ? parsed.data.text.body : parsed.data.location;
+      if (parsed.data.type === "button" && parsed.data.button.payload === WHATSAPP_PURCHASE_HELP) {
+        const ticketsUrl = new URL("/tickets", appUrl).href;
+        await sendWhatsAppText(from, `Para consultar tus entradas, inicia sesión con la cuenta que usaste para comprar: ${ticketsUrl}\nSi no ves tus entradas, revisa el correo de confirmación y verifica que estés en la cuenta correcta.`);
+      } else if (!verificationMessage) {
+        const input = parsed.data.type === "text" ? parsed.data.text.body
+          : parsed.data.type === "location" ? parsed.data.location : "Nueva búsqueda";
         const reply = await buildWhatsAppCatalogReply(input, appUrl, message.id, from);
-        await sendWhatsAppText(from, reply);
+        const templateName = typeof reply !== "string" && reply.kind === "carousel"
+          ? process.env.WHATSAPP_CAROUSEL_TEMPLATE_NAME : process.env.WHATSAPP_EVENT_TEMPLATE_NAME;
+        if (typeof reply !== "string" && reply.kind === "carousel" && !templateName) {
+          console.warn("Carrusel de WhatsApp omitido: WHATSAPP_CAROUSEL_TEMPLATE_NAME no está configurada.");
+        }
+        if (typeof reply === "string" || !templateName) {
+          await sendWhatsAppText(from, typeof reply === "string" ? reply : reply.text);
+        } else {
+          try {
+            if (reply.kind === "carousel") {
+              const sent = await sendWhatsAppCarouselTemplate(from, templateName, process.env.WHATSAPP_CAROUSEL_TEMPLATE_LANGUAGE ?? "es_EC", reply.place, reply.cards);
+              if (!sent) {
+                console.warn("No fue posible preparar las imágenes del carrusel de WhatsApp.");
+                await sendWhatsAppText(from, reply.text);
+              }
+            } else {
+              await sendWhatsAppImageTemplate(from, templateName, process.env.WHATSAPP_EVENT_TEMPLATE_LANGUAGE ?? "es_EC", { ...reply, quickReply: WHATSAPP_EXPLORE_EVENTS });
+            }
+          } catch (error) {
+            if (!(error instanceof WhatsAppSendRejected) || error.status !== 400) throw error;
+            if (reply.kind === "carousel") {
+              console.warn("Meta rechazó el carrusel de WhatsApp.", {
+                status: error.status, code: error.providerCode, subcode: error.providerSubcode,
+                details: error.providerDetails,
+              });
+            }
+            await sendWhatsAppText(from, reply.text);
+          }
+        }
       }
       await prisma.whatsAppInboundMessage.update({ where: { id: message.id }, data: { status: "processed", ...redactedLocation } });
     } catch {
