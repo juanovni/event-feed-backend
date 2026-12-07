@@ -67,19 +67,38 @@ export function calculateSettlement(
 export async function listSettlements(organizerId: string) {
   const rows = await prisma.ticketSettlement.findMany({
     where: { organizerId, ticket: { isPaid: true } },
-    include: { ticket: { select: { paidAt: true, itemsInOrder: true } } },
+    include: { ticket: { select: {
+      purchaseChannel: true,
+      paidAt: true,
+      itemsInOrder: true,
+      TicketItem: { select: { eventTicketTypeId: true, quantity: true, price: true } },
+      promoterAttribution: { select: { promoter: { select: { userId: true, user: { select: { name: true, username: true } } } } } },
+    } } },
     orderBy: { createdAt: "desc" },
   });
   const events = await prisma.event.findMany({
     where: { id: { in: [...new Set(rows.map(row => row.eventId))] } },
-    select: { id: true, title: true, endDate: true, settlementDelayDays: true },
+    select: {
+      id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true,
+      eventTicketTypes: { select: { id: true, name: true, price: true, quantity: true }, orderBy: { createdAt: "asc" } },
+    },
   });
   const eventDetails = new Map(events.map(event => [event.id, event]));
   const eventIds = events.map(event => event.id);
-  const [attributions, payments] = await Promise.all([
+  const [reservations, attributions, payments] = await Promise.all([
+    prisma.ticketItem.groupBy({
+      by: ["eventTicketTypeId"],
+      where: { eventId: { in: eventIds }, eventTicketTypeId: { not: null }, ticket: { isPaid: false, payment: { status: "pending" } } },
+      _sum: { quantity: true },
+    }),
     prisma.promoterAttribution.findMany({ where: { promoter: { eventId: { in: eventIds } }, ticket: { isPaid: true } }, select: { commissionCents: true, promoter: { select: { eventId: true, userId: true } }, ticket: { select: { settlement: { select: { currency: true } } } }, adjustments: { where: { reversedAt: null }, select: { amountCents: true } } } }),
     prisma.promoterPayment.findMany({ where: { eventId: { in: eventIds } }, select: { eventId: true, promoterId: true, currency: true, amountCents: true } }),
   ]);
+  const reservedByType = new Map(reservations.map(row => [row.eventTicketTypeId, row._sum.quantity ?? 0]));
+  const localitiesByEvent = new Map(events.map(event => [
+    event.id,
+    event.eventTicketTypes.map(type => ({ ...type, reserved: reservedByType.get(type.id) ?? 0 })),
+  ]));
   const balances = new Map<string, { eventId: string; currency: string; commission: number; paid: number }>();
   for (const item of attributions) {
     const currency = item.ticket.settlement?.currency;
@@ -108,8 +127,13 @@ export async function listSettlements(organizerId: string) {
     ticketId: row.ticketId,
     eventId: row.eventId,
     eventTitle: eventDetails.get(row.eventId)?.title ?? "Evento",
+    eventDate: eventDetails.get(row.eventId)?.eventDate ?? null,
     availability: settlementAvailability(eventDetails.get(row.eventId)?.endDate ?? null, eventDetails.get(row.eventId)?.settlementDelayDays ?? null),
     promoters: promoterTotals.get(JSON.stringify([row.eventId, row.currency])) ?? { commissionCents: 0, paidCents: 0, pendingCents: 0, overpaidCents: 0 },
+    localities: localitiesByEvent.get(row.eventId) ?? [],
+    ticketItems: row.ticket.TicketItem,
+    promoter: row.ticket.promoterAttribution?.promoter ?? null,
+    purchaseChannel: row.ticket.purchaseChannel,
     ticketsSold: row.ticket.itemsInOrder,
     currency: row.currency,
     subtotalCents: row.ticketSubtotalCents,
