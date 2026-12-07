@@ -11,6 +11,7 @@ import notificationRoutes from "./routes/notification/notification.routes";
 import categoryRoutes from "./routes/category/category.routes";
 import ticketRoutes from "./routes/ticket/ticket.routes";
 import paymentRoutes from "./routes/payment/payment.routes";
+import whatsappRoutes from "./routes/whatsapp/whatsapp.routes";
 import settlementRoutes from "./routes/settlement/settlement.routes";
 import admissionRoutes from "./routes/admission/admission.routes";
 import verificationRoutes from "./routes/verification/verification.routes";
@@ -45,6 +46,7 @@ app.use(
 );
 
 
+app.use("/api/whatsapp", whatsappRoutes);
 app.use(express.json());
 
 app.get("/", (_req, res) => res.json({ ok: true, timestamp: new Date().toISOString() }));

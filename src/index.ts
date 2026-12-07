@@ -4,12 +4,17 @@ dotenv.config();
 import app from "./app";
 import prisma from "./prisma/client";
 import { initSocket } from "./socket/socket";
+import { startWhatsAppInbox } from "./services/whatsapp/whatsapp-inbox.service";
+
+import { startLocalPaymentAbandonment } from "./services/payment/payment.service";
 
 const PORT = process.env.PORT || 4000;
 
 async function start() {
   try {
     await prisma.$connect();
+    startWhatsAppInbox();
+    startLocalPaymentAbandonment();
 
     //Socket
     const server = http.createServer(app);

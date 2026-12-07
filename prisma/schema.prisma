@@ -54,6 +54,7 @@ model User {
   role      Role     @default(user)
   createdAt DateTime @default(now())
   Event     Event[]
+  eventSocialShares EventSocialShare[]
 
   following         Follow[]           @relation("FollowingRelation")
   followers         Follow[]           @relation("FollowerRelation")
@@ -64,6 +65,7 @@ model User {
   eventImages       EventImage[]
   categories        Category[]         @relation("UserCategories")
   verificationCodes VerificationCode[]
+  whatsappCheckoutVerifications WhatsAppCheckoutVerification[]
   accessAssignments EventAccessAssignment[]
   promoterAssignments EventPromoter[]
   promoterPayments PromoterPayment[] @relation("PromoterPaymentRecipient")
@@ -158,6 +160,8 @@ model Event {
   EventImage       EventImage[]
   EventAttendance  EventAttendance[]
   eventTicketTypes EventTicketType[]
+  whatsappCheckoutLinks WhatsAppCheckoutLink[]
+  socialShares EventSocialShare[]
   accessAssignments EventAccessAssignment[]
   promoters EventPromoter[]
   promoterPayments PromoterPayment[]
@@ -314,7 +318,16 @@ model EventAttendance {
   @@unique([userId, eventId]) // evita duplicados
 }
 
+enum TicketPurchaseChannel {
+  WEB
+  WHATSAPP
+}
+
 model Ticket {
+  purchaseChannel TicketPurchaseChannel @default(WEB)
+  eventSocialShareId String?
+  eventSocialShare EventSocialShare? @relation(fields: [eventSocialShareId], references: [id], onDelete: SetNull)
+  whatsappConfirmation WhatsAppPurchaseConfirmation?
   id           String    @id @default(uuid())
   subTotal     Float
   tax          Float
@@ -338,6 +351,8 @@ model Ticket {
   payment       PaymentAttempt?
   settlement    TicketSettlement?
   promoterAttribution PromoterAttribution?
+
+  @@index([eventSocialShareId, isPaid])
 }
 
 model PromoterAttribution {
@@ -396,8 +411,15 @@ model PaymentAttempt {
   ticket          Ticket   @relation(fields: [ticketId], references: [id])
   providerId      String?  @unique
   status          String   @default("pending")
+  checkoutKey            String?   @unique
+  preparationFingerprint String?
+  paymentPageUrl          String?
+  abandonAfter          DateTime?
+  confirmationStartedAt DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+
+  @@index([status, abandonAfter])
 }
 
 model TicketSettlement {
@@ -525,4 +547,101 @@ model OrganizerAccessChange {
   createdAt DateTime              @default(now())
 
   @@index([email, createdAt])
+}
+
+enum WhatsAppInboundStatus {
+  pending
+  processing
+  processed
+  skipped
+  failed
+}
+
+model WhatsAppInboundMessage {
+  id         String                @id
+  payload    Json
+  receivedAt DateTime              @default(now())
+  status     WhatsAppInboundStatus @default(pending)
+
+  checkoutLinks WhatsAppCheckoutLink[]
+
+  @@index([status, receivedAt])
+}
+
+model WhatsAppCheckoutLink {
+  tokenHash        String                 @id
+  eventId          String
+  inboundMessageId String
+  expiresAt        DateTime
+  event            Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  inboundMessage   WhatsAppInboundMessage @relation(fields: [inboundMessageId], references: [id], onDelete: Cascade)
+
+  verifications WhatsAppCheckoutVerification[]
+
+  @@index([expiresAt])
+}
+
+model WhatsAppCheckoutVerification {
+  codeHash   String   @id
+  linkHash   String
+  userId     String
+  recipient  String
+  expiresAt  DateTime
+  verifiedAt DateTime?
+  consumedAt DateTime?
+  link       WhatsAppCheckoutLink @relation(fields: [linkHash], references: [tokenHash], onDelete: Cascade)
+  user       User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum WhatsAppConfirmationStatus {
+  awaitingPayment
+  pending
+  sending
+  sent
+  failed
+  skipped
+}
+
+model WhatsAppPurchaseConfirmation {
+  ticketId          String                     @id
+  recipient         String
+  verifiedAt        DateTime
+  status            WhatsAppConfirmationStatus @default(pending)
+  attempts          Int                        @default(0)
+  nextAttemptAt     DateTime                   @default(now())
+  providerMessageId String?
+  ticket            Ticket                     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+}
+
+model WhatsAppCatalogContext {
+  contactHash String   @id
+  filters     Json
+  expiresAt   DateTime
+
+  @@index([expiresAt])
+}
+
+model EventSocialShare {
+  id        String   @id @default(uuid())
+  eventId   String
+  ownerId   String
+  createdAt DateTime @default(now())
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  visits    EventSocialShareVisit[]
+  purchases Ticket[]
+
+  @@unique([ownerId, eventId])
+  @@index([eventId])
+}
+
+model EventSocialShareVisit {
+  shareId   String
+  visitorId String
+  createdAt DateTime @default(now())
+  share     EventSocialShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  @@id([shareId, visitorId])
 }
