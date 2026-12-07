@@ -64,22 +64,61 @@ export function calculateSettlement(
   return { buyerTotal, commissionCents, commissionTaxCents, estimatedProcessingCents };
 }
 
+function buyerAgeRange(birthdate: Date | null, paidAt: Date | null) {
+  if (!birthdate || !paidAt || birthdate > paidAt) return "unknown";
+  const beforeBirthday = paidAt.getUTCMonth() < birthdate.getUTCMonth()
+    || (paidAt.getUTCMonth() === birthdate.getUTCMonth() && paidAt.getUTCDate() < birthdate.getUTCDate());
+  const age = paidAt.getUTCFullYear() - birthdate.getUTCFullYear() - Number(beforeBirthday);
+  if (age < 18) return "under18";
+  if (age < 25) return "18to24";
+  if (age < 35) return "25to34";
+  if (age < 45) return "35to44";
+  return "45plus";
+}
+
+function emptyAudience() {
+  return {
+    gender: { women: 0, men: 0, other: 0 },
+    age: { under18: 0, "18to24": 0, "25to34": 0, "35to44": 0, "45plus": 0, unknown: 0 },
+  };
+}
+
 export async function listSettlements(organizerId: string) {
   const rows = await prisma.ticketSettlement.findMany({
     where: { organizerId, ticket: { isPaid: true } },
-    include: { ticket: { select: { paidAt: true, itemsInOrder: true } } },
+    include: { ticket: { select: {
+      purchaseChannel: true,
+      paidAt: true,
+      itemsInOrder: true,
+      user: { select: { gender: true, birthdate: true } },
+      TicketItem: { select: { eventTicketTypeId: true, quantity: true, price: true } },
+      promoterAttribution: { select: { promoter: { select: { userId: true, user: { select: { name: true, username: true } } } } } },
+    } } },
     orderBy: { createdAt: "desc" },
   });
   const events = await prisma.event.findMany({
     where: { id: { in: [...new Set(rows.map(row => row.eventId))] } },
-    select: { id: true, title: true, endDate: true, settlementDelayDays: true },
+    select: {
+      id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true,
+      eventTicketTypes: { select: { id: true, name: true, price: true, quantity: true }, orderBy: { createdAt: "asc" } },
+    },
   });
   const eventDetails = new Map(events.map(event => [event.id, event]));
   const eventIds = events.map(event => event.id);
-  const [attributions, payments] = await Promise.all([
+  const [reservations, attributions, payments] = await Promise.all([
+    prisma.ticketItem.groupBy({
+      by: ["eventTicketTypeId"],
+      where: { eventId: { in: eventIds }, eventTicketTypeId: { not: null }, ticket: { isPaid: false, payment: { status: "pending" } } },
+      _sum: { quantity: true },
+    }),
     prisma.promoterAttribution.findMany({ where: { promoter: { eventId: { in: eventIds } }, ticket: { isPaid: true } }, select: { commissionCents: true, promoter: { select: { eventId: true, userId: true } }, ticket: { select: { settlement: { select: { currency: true } } } }, adjustments: { where: { reversedAt: null }, select: { amountCents: true } } } }),
     prisma.promoterPayment.findMany({ where: { eventId: { in: eventIds } }, select: { eventId: true, promoterId: true, currency: true, amountCents: true } }),
   ]);
+  const reservedByType = new Map(reservations.map(row => [row.eventTicketTypeId, row._sum.quantity ?? 0]));
+  const localitiesByEvent = new Map(events.map(event => [
+    event.id,
+    event.eventTicketTypes.map(type => ({ ...type, reserved: reservedByType.get(type.id) ?? 0 })),
+  ]));
   const balances = new Map<string, { eventId: string; currency: string; commission: number; paid: number }>();
   for (const item of attributions) {
     const currency = item.ticket.settlement?.currency;
@@ -103,13 +142,30 @@ export async function listSettlements(organizerId: string) {
     total.overpaidCents += Math.max(0, balance.paid - balance.commission);
     promoterTotals.set(key, total);
   }
+  const audienceByGroup = new Map<string, ReturnType<typeof emptyAudience>>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.eventId, row.currency]);
+    const audience = audienceByGroup.get(key) ?? emptyAudience();
+    const gender = row.ticket.user.gender?.trim().toLowerCase();
+    const genderGroup = gender === "mujer" ? "women" : gender === "hombre" ? "men" : "other";
+    const ageGroup = buyerAgeRange(row.ticket.user.birthdate, row.ticket.paidAt);
+    audience.gender[genderGroup] += row.ticket.itemsInOrder;
+    audience.age[ageGroup] += row.ticket.itemsInOrder;
+    audienceByGroup.set(key, audience);
+  }
   return rows.map(row => ({
     id: row.id,
     ticketId: row.ticketId,
     eventId: row.eventId,
     eventTitle: eventDetails.get(row.eventId)?.title ?? "Evento",
+    eventDate: eventDetails.get(row.eventId)?.eventDate ?? null,
     availability: settlementAvailability(eventDetails.get(row.eventId)?.endDate ?? null, eventDetails.get(row.eventId)?.settlementDelayDays ?? null),
     promoters: promoterTotals.get(JSON.stringify([row.eventId, row.currency])) ?? { commissionCents: 0, paidCents: 0, pendingCents: 0, overpaidCents: 0 },
+    localities: localitiesByEvent.get(row.eventId) ?? [],
+    ticketItems: row.ticket.TicketItem,
+    promoter: row.ticket.promoterAttribution?.promoter ?? null,
+    purchaseChannel: row.ticket.purchaseChannel,
+    audience: audienceByGroup.get(JSON.stringify([row.eventId, row.currency])),
     ticketsSold: row.ticket.itemsInOrder,
     currency: row.currency,
     subtotalCents: row.ticketSubtotalCents,
