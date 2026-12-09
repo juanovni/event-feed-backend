@@ -2,6 +2,10 @@ import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 import prisma from "../../prisma/client";
 import { resolveEventSocialShare } from "../event/event-social-share.service";
 import { z } from "zod";
+import { Prisma, type PaymentMethod } from "@prisma/client";
+import { completeReservedPayment } from "./payment-finalization";
+import { smartPayPilotEmail } from "../smartpay/smartpay-pilot";
+import { getSmartPayCheckout } from "../smartpay/smartpay-checkout";
 import { calculateSettlement, percentageCommission, settlementRates } from "../settlement/settlement.service";
 import { calculatePromoterCommission } from "./promoter-commission";
 import { consumeWhatsAppCheckoutVerification, WhatsAppCheckoutVerificationRequired } from "../whatsapp/whatsapp-checkout-verification.service";
@@ -74,6 +78,8 @@ async function requestPayphone(path: string, token: string, body: object) {
   return await response.json() as Record<string, any>;
 }
 
+const SMARTPAY_RESERVATION_MINUTES = 15;
+
 export async function quotePayment(items: PurchaseItem[]) {
   const config = configuration();
   if (!Array.isArray(items) || !items.length || items.length > 20 ||
@@ -100,6 +106,7 @@ export async function quotePayment(items: PurchaseItem[]) {
   });
   const subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
   const tax = lines.reduce((sum, line) => sum + line.tax, 0);
+  const pilotEmail = smartPayPilotEmail();
   return {
     lines: lines.map(({ name, quantity, amount }) => ({ name, quantity, amount })),
     subtotal,
@@ -107,11 +114,26 @@ export async function quotePayment(items: PurchaseItem[]) {
     total: subtotal + tax,
     taxRate: config.taxRate,
     currency: config.currency,
+    smartPayReservationMinutes: SMARTPAY_RESERVATION_MINUTES,
+    smartPayAvailable: pilotEmail !== null && config.currency === "USD" && subtotal + tax > 0 && Boolean(await prisma.smartPayConnection.findFirst({
+      where: {
+        status: "ACTIVE",
+        organizer: { role: "publisher", ...(pilotEmail ? { email: { equals: pilotEmail, mode: "insensitive" } } : {}) },
+        events: { some: { id: items[0].eventId, userId: types[0].event.userId, smartPayPaused: false } },
+      },
+      select: { id: true },
+    })),
   };
 }
 
-export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown, idempotencyKey?: unknown, eventSocialShareCode?: unknown) {
-  const config = configuration();
+export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown, idempotencyKey?: unknown, eventSocialShareCode?: unknown, method: PaymentMethod = "PAYPHONE") {
+  const payphone = method === "PAYPHONE" ? configuration() : undefined;
+  const billingTaxRate = process.env.TICKET_TAX_RATE;
+  const taxRate = payphone?.taxRate ?? Number(billingTaxRate);
+  if (!billingTaxRate || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) {
+    throw new Error("La configuración de impuestos está incompleta.");
+  }
+  const currency = payphone?.currency ?? "USD";
   if (!Array.isArray(items) || items.length === 0 || items.length > 20 ||
       items.some(item => !item || typeof item.eventId !== "string" ||
         typeof item.eventTicketTypeId !== "string" ||
@@ -136,6 +158,7 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
       .sort((a, b) => a.eventTicketTypeId.localeCompare(b.eventTicketTypeId)),
     expectedTotal, billing, promoterCode: typeof promoterCode === "string" ? promoterCode.trim() : undefined,
     whatsappCheckoutToken, whatsappVerificationCode,
+    ...(method === "SMARTPAY" ? { method } : {}),
   });
   const rates = await settlementRates();
   const paymentId = randomUUID();
@@ -168,7 +191,7 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
         data: { quantity: { decrement: item.quantity } },
       });
       if (updated.count !== 1) throw new Error("No quedan suficientes entradas.");
-      const line = calculateTicketLineAmounts(type.price, item.quantity, config.taxRate);
+      const line = calculateTicketLineAmounts(type.price, item.quantity, taxRate);
       subtotal += line.subtotal;
       tax += line.tax;
       if (type.price > 0) {
@@ -180,11 +203,31 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
       throw new Error("El precio cambió. Actualiza el resumen antes de continuar.");
     }
     const event = types[0].event;
-    const platformCommission = event.platformCommissionType && event.platformCommissionValue !== null
-      ? { type: event.platformCommissionType, value: event.platformCommissionValue }
-      : percentageCommission(rates.commissionRate);
+    const pilotEmail = smartPayPilotEmail();
+    const smartPayConnection = method === "SMARTPAY" && pilotEmail !== null && subtotal + tax > 0
+      ? (await tx.$queryRaw<{ id: string; bankAccount: string; beneficiaryName: string; accountType: string }[]>`
+        SELECT c."id", c."bankAccount", c."beneficiaryName", c."accountType"
+        FROM "Event" e
+        JOIN "SmartPayConnection" c ON c."id" = e."smartPayConnectionId"
+        JOIN "User" u ON u."id" = c."organizerId"
+        WHERE e."id" = ${event.id} AND e."userId" = c."organizerId"
+          AND NOT e."smartPayPaused"
+          AND c."status" = 'ACTIVE' AND u."role" = 'publisher'
+        ${pilotEmail ? Prisma.sql`AND LOWER(u."email") = ${pilotEmail}` : Prisma.empty}
+        FOR SHARE OF e, c, u
+      `)[0]
+      : null;
+    if (method === "SMARTPAY" && !smartPayConnection) {
+      throw new PaymentPreparationConflict("SMARTPAY_UNAVAILABLE", "La transferencia bancaria no está disponible para este evento.");
+    }
+    const platformCommission = smartPayConnection
+      ? percentageCommission(0)
+      : event.platformCommissionType && event.platformCommissionValue !== null
+        ? { type: event.platformCommissionType, value: event.platformCommissionValue }
+        : percentageCommission(rates.commissionRate);
     const appliedRates = {
       ...rates,
+      ...(smartPayConnection ? { processingRate: 0, processingTaxRate: 0 } : {}),
       commissionRate: platformCommission.type === "percent" ? platformCommission.value / 1_000_000 : 0,
       commissionTaxRate: event.platformCommissionTaxRate === null ? rates.commissionTaxRate : Number(event.platformCommissionTaxRate),
     };
@@ -196,7 +239,7 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
       throw new WhatsAppCheckoutVerificationRequired();
     }
     const verifiedChat = await consumeWhatsAppCheckoutVerification(tx, userId, whatsappCheckoutToken, whatsappVerificationCode);
-    const reservationSeconds = subtotal > 0 ? localAbandonmentSeconds() : undefined;
+    const reservationSeconds = smartPayConnection ? SMARTPAY_RESERVATION_MINUTES * 60 : subtotal > 0 ? localAbandonmentSeconds() : undefined;
     const abandonAfter = reservationSeconds ? new Date(Date.now() + reservationSeconds * 1000) : undefined;
     const eventSocialShareId = await resolveEventSocialShare(tx, userId, event.id, eventSocialShareCode);
     const ticket = await tx.ticket.create({
@@ -210,12 +253,21 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
           quantity: item.quantity,
           price: types.find(type => type.id === item.eventTicketTypeId)!.price,
         })) },
-        payment: { create: { id: paymentId, abandonAfter, checkoutKey, preparationFingerprint: fingerprint } },
+        payment: { create: {
+          id: paymentId, method, abandonAfter, checkoutKey, preparationFingerprint: fingerprint,
+          ...(smartPayConnection ? { smartPayCheckout: { create: {
+            connectionId: smartPayConnection.id,
+            bankAccount: smartPayConnection.bankAccount,
+            beneficiaryName: smartPayConnection.beneficiaryName,
+            accountType: smartPayConnection.accountType,
+            amountCents: subtotal + tax,
+          } } } : {}),
+        } },
         ...(promoter ? { promoterAttribution: { create: { promoterId: promoter.id, commissionType: promoter.commissionType!, commissionValue: promoter.commissionValue!, eligibleSubtotalCents: eligibleSubtotal, eligibleQuantity, commissionCents } } } : {}),
         settlement: { create: {
           organizerId,
           eventId: items[0].eventId,
-          currency: config.currency,
+          currency,
           ticketSubtotalCents: subtotal,
           ticketTaxCents: tax,
           buyerTotalCents: amounts.buyerTotal,
@@ -231,6 +283,14 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     return { ticket, subtotal, tax } as const;
   });
 
+  if (!payphone) {
+    const checkout = await getSmartPayCheckout(userId, { attemptId: purchase.existing?.id ?? paymentId });
+    if (!checkout || checkout.status === "expired") {
+      throw new PaymentPreparationConflict("CHECKOUT_CLOSED", "La reserva venció. Si ya transferiste, no vuelvas a pagar.");
+    }
+    return checkout;
+  }
+  const config = payphone;
   if (purchase.existing) return reusePreparation(purchase.existing);
   if (purchase.subtotal === 0) {
     await finalizePayment(paymentId, userId, null);
@@ -284,39 +344,38 @@ async function finalizePayment(paymentId: string, userId: string, transactionId:
       where: { id: paymentId },
       include: { ticket: { include: { TicketItem: true } } },
     });
-    if (!attempt || attempt.ticket.userId !== userId) throw new Error("Compra no encontrada.");
+    if (!attempt || attempt.method !== "PAYPHONE" || attempt.ticket.userId !== userId) throw new Error("Compra no encontrada.");
     if (attempt.status === "approved") return { status: "approved", ticketId: attempt.ticketId };
     if (attempt.status !== "pending") throw new Error("La compra ya no está pendiente.");
-    await tx.paymentAttempt.update({ where: { id: paymentId }, data: { status: "approved", providerId: transactionId } });
-    await tx.ticket.update({ where: { id: attempt.ticketId }, data: { isPaid: true, paidAt: new Date(), transactionId } });
-    await tx.whatsAppPurchaseConfirmation.updateMany({
-      where: { ticketId: attempt.ticketId, status: "awaitingPayment" },
-      data: { status: "pending", nextAttemptAt: new Date() },
-    });
-    for (const eventId of new Set(attempt.ticket.TicketItem.map(item => item.eventId))) {
-      const created = await tx.eventAttendance.createMany({ data: [{ eventId, userId }], skipDuplicates: true });
-      if (created.count) await tx.event.update({ where: { id: eventId }, data: { attendees: { increment: 1 } } });
-    }
-    return { status: "approved", ticketId: attempt.ticketId };
+    return completeReservedPayment(tx, attempt, transactionId);
   });
 }
 
 async function releasePendingPayment(
   paymentId: string,
-  resolution: { status: "canceled"; userId: string; isFormExit?: boolean } | { status: "abandoned" },
+  resolution: { status: "canceled"; userId: string; isFormExit?: boolean; method?: PaymentMethod } | { status: "abandoned" },
 ) {
   return prisma.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${paymentId}))`;
     const attempt = await tx.paymentAttempt.findUnique({
       where: { id: paymentId },
-      include: { ticket: { include: { TicketItem: true } } },
+      include: { smartPayCheckout: { select: { reference: true } }, ticket: { include: { TicketItem: true } } },
     });
-    if (!attempt || (resolution.status === "canceled" && attempt.ticket.userId !== resolution.userId)) {
+    if (!attempt || (resolution.status === "canceled" && (attempt.method !== (resolution.method ?? "PAYPHONE") || attempt.ticket.userId !== resolution.userId))) {
       if (resolution.status === "abandoned") return { status: "missing" };
+      if (resolution.method === "SMARTPAY") return { status: "missing" };
       throw new Error("Compra no encontrada.");
     }
     if (attempt.status === "approved" || attempt.ticket.isPaid) {
       return { status: "approved", ticketId: attempt.ticketId };
+    }
+    if (resolution.status === "canceled" && resolution.method === "SMARTPAY") {
+      if (!attempt.smartPayCheckout) return { status: "missing" };
+      if (attempt.smartPayCheckout.reference) return { status: "review_required" };
+      if (attempt.status === "abandoned") {
+        await tx.paymentAttempt.update({ where: { id: paymentId }, data: { status: "canceled" } });
+        return { status: "canceled" };
+      }
     }
     if (attempt.status !== "pending") return { status: attempt.status };
 
@@ -343,10 +402,14 @@ async function releasePendingPayment(
   });
 }
 
+export function cancelSmartPayPayment(userId: string, attemptId: string) {
+  return releasePendingPayment(attemptId, { status: "canceled", method: "SMARTPAY", userId });
+}
+
 export async function abandonExpiredLocalPayments() {
-  if (!localAbandonmentSeconds()) return;
+  const includePayPhone = Boolean(localAbandonmentSeconds());
   const attempts = await prisma.paymentAttempt.findMany({
-    where: { status: "pending", abandonAfter: { lte: new Date() }, confirmationStartedAt: null },
+    where: { status: "pending", abandonAfter: { lte: new Date() }, confirmationStartedAt: null, ...(includePayPhone ? {} : { method: "SMARTPAY" }) },
     orderBy: [{ abandonAfter: "asc" }, { id: "asc" }],
     take: 20,
     select: { id: true },
@@ -355,18 +418,17 @@ export async function abandonExpiredLocalPayments() {
     try {
       await releasePendingPayment(attempt.id, { status: "abandoned" });
     } catch {
-      console.error("No se pudo liberar una reserva de pago de prueba.");
+      console.error("No se pudo liberar una reserva de pago.");
     }
   }
 }
 
 export function startLocalPaymentAbandonment() {
-  if (!localAbandonmentSeconds()) return;
   const poll = async () => {
     try {
       await abandonExpiredLocalPayments();
     } catch {
-      console.error("No se pudieron consultar las reservas de pago de prueba.");
+      console.error("No se pudieron consultar las reservas de pago.");
     } finally {
       setTimeout(poll, 5000).unref();
     }
@@ -392,7 +454,7 @@ export async function confirmPayment(userId: string, id: unknown, clientTransact
     where: { id: clientTransactionId },
     include: { ticket: { select: { userId: true, total: true, settlement: { select: { currency: true } } } } },
   });
-  if (!attempt || attempt.ticket.userId !== userId) throw new Error("Compra no encontrada.");
+  if (!attempt || attempt.method !== "PAYPHONE" || attempt.ticket.userId !== userId) throw new Error("Compra no encontrada.");
   if (attempt.status === "approved") {
     if (attempt.providerId !== String(id)) throw new Error("Transacción incorrecta.");
     return { status: "approved", ticketId: attempt.ticketId };

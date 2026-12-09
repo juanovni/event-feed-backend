@@ -77,6 +77,8 @@ model User {
   admissionPasses AdmissionPass[] @relation("PassOwner")
   redeemedPasses AdmissionPass[] @relation("PassRedeemer")
   admissionScans AdmissionScan[]
+  smartPayConnections SmartPayConnection[]
+  smartPayReviews SmartPayReview[]
 }
 
 model VerificationCode {
@@ -169,6 +171,10 @@ model Event {
   organizerSettlementPayments OrganizerSettlementPayment[]
   admissionPasses AdmissionPass[]
   admissionScans AdmissionScan[]
+  smartPayConnectionId String?
+  smartPayPaused Boolean @default(false)
+  smartPayConnection SmartPayConnection? @relation(fields: [smartPayConnectionId], references: [id], onDelete: Restrict)
+
 }
 
 model EventImage {
@@ -405,7 +411,14 @@ model TicketItem {
   passes AdmissionPass[]
 }
 
+enum PaymentMethod {
+  PAYPHONE
+  SMARTPAY
+}
+
 model PaymentAttempt {
+  method          PaymentMethod @default(PAYPHONE)
+  smartPayCheckout SmartPayCheckout?
   id              String   @id @default(uuid())
   ticketId        String   @unique
   ticket          Ticket   @relation(fields: [ticketId], references: [id])
@@ -644,4 +657,109 @@ model EventSocialShareVisit {
   share     EventSocialShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
 
   @@id([shareId, visitorId])
+}
+
+enum SmartPayConnectionStatus {
+  PENDING
+  ACTIVE
+  DISABLED
+}
+
+enum SmartPayNoticeStatus {
+  UNPARSED
+  REVIEW_REQUIRED
+}
+
+enum SmartPayEmailOrigin {
+  UNVERIFIED
+  BANCO_GUAYAQUIL
+}
+
+model SmartPayConnection {
+  id              String                   @id @default(uuid())
+  organizerId     String
+  organizer       User                     @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  bankAccount     String                   @unique
+  beneficiaryName String
+  accountType     String
+  emailAlias      String                   @unique
+  status          SmartPayConnectionStatus @default(PENDING)
+  verifiedAt      DateTime?
+  verificationNoticeId String? @unique
+  verificationNotice SmartPayNotice? @relation("SmartPayVerification", fields: [verificationNoticeId], references: [id], onDelete: Restrict)
+  createdAt       DateTime                 @default(now())
+  notices         SmartPayNotice[] @relation("SmartPayConnectionNotices")
+  movements       SmartPayMovement[]
+
+  @@index([organizerId])
+  events          Event[]
+  checkouts       SmartPayCheckout[]
+
+}
+
+model SmartPayNotice {
+  id            String               @id @default(uuid())
+  connectionId  String
+  connection    SmartPayConnection   @relation("SmartPayConnectionNotices", fields: [connectionId], references: [id], onDelete: Restrict)
+  verifiedConnection SmartPayConnection? @relation("SmartPayVerification")
+  deliveryKey   String
+  status        SmartPayNoticeStatus
+  origin        SmartPayEmailOrigin @default(UNVERIFIED)
+  parsedFields  Json?
+  movementId    String?
+  movement      SmartPayMovement?    @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  receivedAt    DateTime             @default(now())
+
+  @@unique([connectionId, deliveryKey])
+}
+
+model SmartPayMovement {
+  id                String             @id @default(uuid())
+  connectionId      String
+  connection        SmartPayConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  reference         String
+  amountCents       Int
+  currency          String
+  beneficiaryMasked String
+  occurredAt        DateTime
+  notices           SmartPayNotice[]
+  reviews           SmartPayReview[]
+  consumedBy        SmartPayCheckout?
+
+  @@unique([connectionId, reference])
+}
+
+model SmartPayCheckout {
+  attemptId       String @id
+  attempt         PaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  connectionId    String
+  connection      SmartPayConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  bankAccount     String
+  beneficiaryName String
+  accountType     String
+  amountCents     Int
+  reference       String?
+  reportedAt      DateTime?
+  review          SmartPayReview?
+  consumedMovementId String? @unique
+  consumedMovement SmartPayMovement? @relation(fields: [consumedMovementId], references: [id], onDelete: Restrict)
+
+  @@index([connectionId, reference])
+}
+
+enum SmartPayReviewDecision {
+  CREDIT_CONFIRMED
+  REJECTED
+}
+
+model SmartPayReview {
+  attemptId    String                  @id
+  checkout     SmartPayCheckout        @relation(fields: [attemptId], references: [attemptId], onDelete: Restrict)
+  reviewerId   String
+  reviewer     User                    @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  decision     SmartPayReviewDecision
+  movementId   String?
+  movement     SmartPayMovement?       @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  evidence     Json
+  createdAt    DateTime                @default(now())
 }

@@ -16,6 +16,7 @@ import settlementRoutes from "./routes/settlement/settlement.routes";
 import admissionRoutes from "./routes/admission/admission.routes";
 import verificationRoutes from "./routes/verification/verification.routes";
 import promoterRoutes from "./routes/promoter/promoter.routes";
+import smartPayRoutes, { smartPayEmailRoutes } from "./routes/smartpay/smartpay.routes";
 import organizerRoutes from "./routes/organizer/organizer.routes";
 
 /* import { errorHandler } from "./middlewares/errorHandler"; */
@@ -47,7 +48,9 @@ app.use(
 
 
 app.use("/api/whatsapp", whatsappRoutes);
+app.use("/api/smartpay", smartPayEmailRoutes);
 app.use(express.json());
+app.use("/api/smartpay", smartPayRoutes);
 
 app.get("/", (_req, res) => res.json({ ok: true, timestamp: new Date().toISOString() }));
 

@@ -98,8 +98,13 @@ router.put("/admin/events/:eventId/delay", async (req, res) => {
   return res.json({ ok: true });
 });
 
+const disbursableTicket = {
+  isPaid: true,
+  OR: [{ payment: null }, { payment: { method: "PAYPHONE" } }],
+} satisfies Prisma.TicketWhereInput;
+
 async function settlementSnapshot(eventId: string, currency: string, db: Prisma.TransactionClient = prisma) {
-  const rows = await db.ticketSettlement.findMany({ where: { eventId, currency, ticket: { isPaid: true } }, orderBy: { id: "asc" }, select: { id: true, ticketId: true, buyerTotalCents: true, commissionCents: true, commissionTaxCents: true, actualProcessingCents: true } });
+  const rows = await db.ticketSettlement.findMany({ where: { eventId, currency, ticket: disbursableTicket }, orderBy: { id: "asc" }, select: { id: true, ticketId: true, buyerTotalCents: true, commissionCents: true, commissionTaxCents: true, actualProcessingCents: true } });
   const amountCents = rows.reduce((sum, row) => sum + row.buyerTotalCents - row.commissionCents - row.commissionTaxCents - (row.actualProcessingCents ?? 0), 0);
   return { rows, amountCents, ready: rows.length > 0 && rows.every(row => row.actualProcessingCents !== null), hash: createHash("sha256").update(JSON.stringify(rows)).digest("hex") };
 }
@@ -108,7 +113,7 @@ router.get("/admin/events/:eventId/settlements", async (req, res) => {
   const eventId = String(req.params.eventId);
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { endDate: true, settlementDelayDays: true } });
   if (!event) return res.status(404).json({ message: "Evento no encontrado." });
-  const currencies = await prisma.ticketSettlement.findMany({ where: { eventId, ticket: { isPaid: true } }, distinct: ["currency"], select: { currency: true } });
+  const currencies = await prisma.ticketSettlement.findMany({ where: { eventId, ticket: disbursableTicket }, distinct: ["currency"], select: { currency: true } });
   const data = await Promise.all(currencies.map(async ({ currency }) => {
     const [current, reviews, payment] = await Promise.all([
       settlementSnapshot(eventId, currency),
@@ -162,7 +167,7 @@ router.get("/admin/summary", async (_req, res) => {
     const [rows, legacyCount] = await Promise.all([
       prisma.ticketSettlement.findMany({
         where: { ticket: { isPaid: true } },
-        include: { ticket: { select: { itemsInOrder: true } } },
+        include: { ticket: { select: { itemsInOrder: true, payment: { select: { method: true } } } } },
       }),
       prisma.ticket.count({ where: { isPaid: true, settlement: null } }),
     ]);
@@ -173,7 +178,7 @@ router.get("/admin/summary", async (_req, res) => {
     const summary = new Map<string, {
       organizerId: string; organizerName: string; currency: string; ticketsSold: number;
       salesCents: number; commissionCents: number; estimatedPayoutCents: number;
-      reconciledPayoutCents: number | null; pendingFees: number;
+      reconciledPayoutCents: number | null; pendingFees: number; directTransferCents: number;
     }>();
     for (const row of rows) {
       const key = JSON.stringify([row.organizerId, row.currency]);
@@ -185,13 +190,17 @@ router.get("/admin/summary", async (_req, res) => {
           organizerName: organizer?.name || organizer?.username || row.organizerId,
           currency: row.currency,
           ticketsSold: 0, salesCents: 0, commissionCents: 0, estimatedPayoutCents: 0,
-          reconciledPayoutCents: 0, pendingFees: 0,
+          reconciledPayoutCents: 0, pendingFees: 0, directTransferCents: 0,
         };
         summary.set(key, group);
       }
       const subtotal = row.buyerTotalCents - row.commissionCents - row.commissionTaxCents;
       group.ticketsSold += row.ticket.itemsInOrder;
       group.salesCents += row.buyerTotalCents;
+      if (row.ticket.payment?.method === "SMARTPAY") {
+        group.directTransferCents += row.buyerTotalCents;
+        continue;
+      }
       group.commissionCents += row.commissionCents;
       group.estimatedPayoutCents += subtotal - (row.actualProcessingCents ?? row.estimatedProcessingCents);
       if (row.actualProcessingCents === null) {
@@ -210,7 +219,7 @@ router.get("/admin/summary", async (_req, res) => {
 
 router.get("/admin/sales", async (_req, res) => {
   const rows = await prisma.ticketSettlement.findMany({
-    where: { ticket: { isPaid: true } },
+    where: { ticket: disbursableTicket },
     orderBy: { createdAt: "desc" },
     take: 100,
   });

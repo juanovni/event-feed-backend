@@ -69,7 +69,7 @@ router.use("/mine", async (req, res, next) => {
 router.get("/mine", async (req, res) => {
   const items = await prisma.event.findMany({
     where: { userId: String(req.user!.id) },
-    select,
+    select: { ...select, smartPayConnectionId: true, smartPayPaused: true },
     orderBy: { updatedAt: "desc" },
   });
   return res.json(items);

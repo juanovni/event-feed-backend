@@ -1,0 +1,1 @@
+ALTER TABLE "Event" ADD COLUMN "smartPayPaused" BOOLEAN NOT NULL DEFAULT false;

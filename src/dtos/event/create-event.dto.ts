@@ -35,6 +35,7 @@ export const CreateEventDto = z.object({
   attendees: z.string(),
   userStatus: UserStatusEnum.default("none"),
   categoryId: z.string().uuid(),
+  smartPayConnectionId: z.union([z.string().uuid(), z.literal("").transform(() => null), z.null()]).optional(),
   submittedCommissionValue: z.coerce.number().int().min(0).max(1_000_000).optional(),
   submittedCommissionTaxValue: z.coerce.number().int().min(0).max(1_000_000).optional(),
   eventTicketTypes: z

@@ -88,6 +88,7 @@ export async function listSettlements(organizerId: string) {
     where: { organizerId, ticket: { isPaid: true } },
     include: { ticket: { select: {
       purchaseChannel: true,
+      payment: { select: { method: true } },
       paidAt: true,
       itemsInOrder: true,
       user: { select: { gender: true, birthdate: true } },
@@ -153,32 +154,37 @@ export async function listSettlements(organizerId: string) {
     audience.age[ageGroup] += row.ticket.itemsInOrder;
     audienceByGroup.set(key, audience);
   }
-  return rows.map(row => ({
-    id: row.id,
-    ticketId: row.ticketId,
-    eventId: row.eventId,
-    eventTitle: eventDetails.get(row.eventId)?.title ?? "Evento",
-    eventDate: eventDetails.get(row.eventId)?.eventDate ?? null,
-    availability: settlementAvailability(eventDetails.get(row.eventId)?.endDate ?? null, eventDetails.get(row.eventId)?.settlementDelayDays ?? null),
-    promoters: promoterTotals.get(JSON.stringify([row.eventId, row.currency])) ?? { commissionCents: 0, paidCents: 0, pendingCents: 0, overpaidCents: 0 },
-    localities: localitiesByEvent.get(row.eventId) ?? [],
-    ticketItems: row.ticket.TicketItem,
-    promoter: row.ticket.promoterAttribution?.promoter ?? null,
-    purchaseChannel: row.ticket.purchaseChannel,
-    audience: audienceByGroup.get(JSON.stringify([row.eventId, row.currency])),
-    ticketsSold: row.ticket.itemsInOrder,
-    currency: row.currency,
-    subtotalCents: row.ticketSubtotalCents,
-    taxCents: row.ticketTaxCents,
-    buyerTotalCents: row.buyerTotalCents,
-    commissionCents: row.commissionCents,
-    commissionTaxCents: row.commissionTaxCents,
-    estimatedProcessingCents: row.estimatedProcessingCents,
-    actualProcessingCents: row.actualProcessingCents,
-    estimatedOrganizerCents: row.buyerTotalCents - row.commissionCents - row.commissionTaxCents - row.estimatedProcessingCents,
-    reconciledOrganizerCents: row.actualProcessingCents === null ? null : row.buyerTotalCents - row.commissionCents - row.commissionTaxCents - row.actualProcessingCents,
-    paidAt: row.ticket.paidAt,
-  }));
+  return rows.map(row => {
+    const direct = row.ticket.payment?.method === "SMARTPAY";
+    return {
+      id: row.id,
+      ticketId: row.ticketId,
+      eventId: row.eventId,
+      eventTitle: eventDetails.get(row.eventId)?.title ?? "Evento",
+      eventDate: eventDetails.get(row.eventId)?.eventDate ?? null,
+      availability: settlementAvailability(eventDetails.get(row.eventId)?.endDate ?? null, eventDetails.get(row.eventId)?.settlementDelayDays ?? null),
+      promoters: promoterTotals.get(JSON.stringify([row.eventId, row.currency])) ?? { commissionCents: 0, paidCents: 0, pendingCents: 0, overpaidCents: 0 },
+      localities: localitiesByEvent.get(row.eventId) ?? [],
+      ticketItems: row.ticket.TicketItem,
+      promoter: row.ticket.promoterAttribution?.promoter ?? null,
+      purchaseChannel: row.ticket.purchaseChannel,
+      paymentMethod: row.ticket.payment?.method ?? "PAYPHONE",
+      directTransferCents: direct ? row.buyerTotalCents : 0,
+      audience: audienceByGroup.get(JSON.stringify([row.eventId, row.currency])),
+      ticketsSold: row.ticket.itemsInOrder,
+      currency: row.currency,
+      subtotalCents: row.ticketSubtotalCents,
+      taxCents: row.ticketTaxCents,
+      buyerTotalCents: row.buyerTotalCents,
+      commissionCents: row.commissionCents,
+      commissionTaxCents: row.commissionTaxCents,
+      estimatedProcessingCents: direct ? 0 : row.estimatedProcessingCents,
+      actualProcessingCents: direct ? 0 : row.actualProcessingCents,
+      estimatedOrganizerCents: direct ? 0 : row.buyerTotalCents - row.commissionCents - row.commissionTaxCents - row.estimatedProcessingCents,
+      reconciledOrganizerCents: direct ? 0 : row.actualProcessingCents === null ? null : row.buyerTotalCents - row.commissionCents - row.commissionTaxCents - row.actualProcessingCents,
+      paidAt: row.ticket.paidAt,
+    };
+  });
 }
 
 export async function recordProcessingFee(actorId: string, settlementId: string, actualProcessingCents: number) {
@@ -186,8 +192,9 @@ export async function recordProcessingFee(actorId: string, settlementId: string,
     throw new Error("El costo debe ser un número entero de centavos no negativo.");
   }
   return prisma.$transaction(async tx => {
-    const row = await tx.ticketSettlement.findUnique({ where: { id: settlementId }, include: { ticket: true } });
+    const row = await tx.ticketSettlement.findUnique({ where: { id: settlementId }, include: { ticket: { include: { payment: { select: { method: true } } } } } });
     if (!row || !row.ticket.isPaid) throw new Error("Venta pagada no encontrada.");
+    if (row.ticket.payment?.method === "SMARTPAY") throw new Error("Esta transferencia no tiene costo de PayPhone.");
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${JSON.stringify(["organizer-settlement", row.eventId, row.currency])}))`;
     if (actualProcessingCents > row.buyerTotalCents - row.commissionCents - row.commissionTaxCents) {
       throw new Error("El costo excede el saldo disponible.");
