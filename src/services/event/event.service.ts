@@ -1,3 +1,4 @@
+import { lockActiveSmartPayConnection, SmartPayConnectionUnavailable } from "../smartpay/smartpay-connection";
 import prisma from "../../prisma/client";
 import { CreateEventInput } from "../../dtos/event/create-event.dto";
 import { generateSlug } from "../../utils";
@@ -725,6 +726,7 @@ export const createEvent = async (
     city, venue, address: address || null, lat: lat ?? null, log: log ?? null,
     eventDate, endDate, attendees: +attendees, userStatus, categoryId,
     publicationStatus: "in_review" as const,
+    smartPayConnectionId: data.smartPayConnectionId,
     submittedCommissionValue: data.submittedCommissionValue === percentageCommission(rates.commissionRate).value
       && data.submittedCommissionTaxValue === percentageCommission(rates.commissionTaxRate).value
       ? data.submittedCommissionValue : null,
@@ -741,20 +743,23 @@ export const createEvent = async (
   const image = uploadedUrl
     ? { url: uploadedUrl, userId, type: "event" as const, status: "approved" as const }
     : undefined;
-  if (!revision) {
-    return prisma.event.create({
-      data: {
-        ...eventData,
-        slug: await generateUniqueSlug(title),
-        userId,
-        eventTicketTypes: { create: tickets },
-        EventImage: image ? { create: image } : undefined,
-      },
-      include: { eventTicketTypes: true },
-    });
-  }
-
+  const slug = revision ? undefined : await generateUniqueSlug(title);
   return prisma.$transaction(async tx => {
+    if (data.smartPayConnectionId && !await lockActiveSmartPayConnection(tx, userId, data.smartPayConnectionId)) {
+      throw new SmartPayConnectionUnavailable();
+    }
+    if (!revision) {
+      return tx.event.create({
+        data: {
+          ...eventData,
+          slug: slug!,
+          userId,
+          eventTicketTypes: { create: tickets },
+          EventImage: image ? { create: image } : undefined,
+        },
+        include: { eventTicketTypes: true },
+      });
+    }
     const updated = await tx.event.updateMany({
       where: { id: revision.id, userId, updatedAt: revision.updatedAt, publicationStatus: "changes_requested" },
       data: eventData,

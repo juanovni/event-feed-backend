@@ -1,3 +1,4 @@
+import { SmartPayConnectionUnavailable } from "../../services/smartpay/smartpay-connection";
 import { Request, Response } from "express";
 import * as eventService from "../../services/event/event.service";
 import { CreateEventDto } from "../../dtos/event/create-event.dto";
@@ -68,6 +69,14 @@ export const createEvent = async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Solo un organizador puede enviar eventos a revisión." });
     }
 
+    const { smartPayConnectionId } = eventParsed.data;
+    if (smartPayConnectionId && !await prisma.smartPayConnection.findFirst({
+      where: { id: smartPayConnectionId, organizerId: organizer.id, status: "ACTIVE" },
+      select: { id: true },
+    })) {
+      return res.status(409).json({ message: "Selecciona una cuenta SmartPay activa de tu organización." });
+    }
+
     const revisionId = req.params.reviewEventId;
     const revision = revisionId ? await prisma.event.findFirst({
       where: { id: revisionId, userId: organizer.id, publicationStatus: "changes_requested" },
@@ -107,6 +116,9 @@ export const createEvent = async (req: Request, res: Response) => {
     }
     return res.status(revision ? 200 : 201).json(event);
   } catch (error: any) {
+    if (error instanceof SmartPayConnectionUnavailable) {
+      return res.status(409).json({ message: "Selecciona una cuenta SmartPay activa de tu organización." });
+    }
     if (error?.code === "P2003" && error.meta?.constraint === "Event_userId_fkey") {
       return res.status(401).json({ message: invalidOrganizerSession });
     }

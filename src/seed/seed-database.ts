@@ -13,6 +13,8 @@ async function main() {
     await tx.promoterAttribution.deleteMany();
     await tx.eventPromoter.deleteMany();
     await tx.ticketSettlement.deleteMany();
+    await tx.smartPayReview.deleteMany();
+    await tx.smartPayCheckout.deleteMany();
     await tx.paymentAttempt.deleteMany();
     await tx.ticketItem.deleteMany();
     await tx.ticket.deleteMany();
@@ -23,6 +25,14 @@ async function main() {
     await tx.eventInterest.deleteMany();
     await tx.follow.deleteMany();
     await tx.event.deleteMany();
+    // La conexión y su aviso de verificación se referencian entre sí.
+    await tx.smartPayConnection.updateMany({
+      where: { verificationNoticeId: { not: null } },
+      data: { verificationNoticeId: null },
+    });
+    await tx.smartPayNotice.deleteMany();
+    await tx.smartPayMovement.deleteMany();
+    await tx.smartPayConnection.deleteMany();
     await tx.user.deleteMany();
     await tx.category.deleteMany();
 

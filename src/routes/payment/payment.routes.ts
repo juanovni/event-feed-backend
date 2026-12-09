@@ -1,6 +1,8 @@
 import { Router } from "express";
+import { z } from "zod";
+import { getSmartPayCheckout, reportSmartPayReference } from "../../services/smartpay/smartpay-checkout";
 import { authenticate } from "../../middlewares/auth";
-import { confirmPayment, preparePayment, quotePayment } from "../../services/payment/payment.service";
+import { cancelSmartPayPayment, confirmPayment, preparePayment, quotePayment } from "../../services/payment/payment.service";
 
 import {
   createWhatsAppCheckoutVerification,
@@ -32,8 +34,10 @@ router.post("/quote", authenticate, async (req, res) => {
 
 router.post("/prepare", authenticate, async (req, res) => {
   res.set("Cache-Control", "no-store");
+  const method = z.enum(["PAYPHONE", "SMARTPAY"]).default("PAYPHONE").safeParse(req.body?.method);
+  if (!method.success) return res.sendStatus(400);
   try {
-    return res.status(201).json(await preparePayment(String(req.user!.id), req.body.items, req.body.expectedTotal, req.body.billingData, req.body.termsAccepted, req.body.promoterCode, req.body.whatsappCheckoutToken, req.body.whatsappVerificationCode, req.get("Idempotency-Key"), req.body.eventSocialShareCode));
+    return res.status(201).json(await preparePayment(String(req.user!.id), req.body.items, req.body.expectedTotal, req.body.billingData, req.body.termsAccepted, req.body.promoterCode, req.body.whatsappCheckoutToken, req.body.whatsappVerificationCode, req.get("Idempotency-Key"), req.body.eventSocialShareCode, method.data));
   } catch (error) {
     if (error instanceof WhatsAppCheckoutVerificationRequired) {
       return res.status(409).json({ code: "WHATSAPP_VERIFICATION_REQUIRED", message: "Envía el mensaje de verificación en WhatsApp y vuelve a intentarlo." });
@@ -45,6 +49,38 @@ router.post("/prepare", authenticate, async (req, res) => {
     console.error("Error al preparar el pago.");
     return res.status(400).json({ message: "No se pudo preparar el pago." });
   }
+});
+
+router.get("/smartpay/event/:eventId", authenticate, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  return res.json(await getSmartPayCheckout(String(req.user!.id), { eventId: String(req.params.eventId) }));
+});
+
+router.get("/smartpay/:attemptId", authenticate, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const checkout = await getSmartPayCheckout(String(req.user!.id), { attemptId: String(req.params.attemptId) });
+  return checkout ? res.json(checkout) : res.sendStatus(404);
+});
+
+router.post("/smartpay/:attemptId/cancel", authenticate, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (req.body?.notTransferred !== true) {
+    return res.status(400).json({ message: "Confirma que aún no hiciste la transferencia." });
+  }
+  const result = await cancelSmartPayPayment(String(req.user!.id), String(req.params.attemptId));
+  if (result.status === "missing") return res.sendStatus(404);
+  if (result.status === "canceled") return res.sendStatus(204);
+  return res.status(409).json({ message: "Esta transferencia ya está en revisión o fue pagada. Actualiza su estado." });
+});
+
+router.post("/smartpay/:attemptId/reference", authenticate, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const reference = z.string().trim().regex(/^\d{1,32}$/).safeParse(req.body?.reference);
+  if (!reference.success) return res.status(400).json({ message: "Ingresa un número de comprobante válido." });
+  const result = await reportSmartPayReference(String(req.user!.id), String(req.params.attemptId), reference.data);
+  if (!result) return res.sendStatus(404);
+  if (result === "conflict") return res.status(409).json({ message: "La compra ya tiene un comprobante registrado." });
+  return res.json(result);
 });
 
 router.post("/confirm", authenticate, async (req, res) => {

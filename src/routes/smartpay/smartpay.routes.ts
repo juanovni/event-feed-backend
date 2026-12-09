@@ -4,6 +4,9 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { authenticate } from "../../middlewares/auth";
 import prisma from "../../prisma/client";
+import { finalizeSmartPayReview, getSmartPayReview, listSmartPayReviews, recordSmartPayReview, reviewDecisionSchema } from "../../services/smartpay/smartpay-review";
+import { canOrganizeSmartPay } from "../../services/smartpay/smartpay-pilot";
+import { lockActiveSmartPayConnection } from "../../services/smartpay/smartpay-connection";
 import { maskBancoGuayaquilAccount, parseBancoGuayaquilEmail } from "../../services/smartpay/banco-guayaquil-email";
 
 const router = Router();
@@ -14,26 +17,50 @@ const connectionSchema = z.object({
   beneficiaryName: z.string().trim().min(1).max(120),
   accountType: z.enum(["AHORROS", "CORRIENTE"]),
 }).strict();
+const activationSchema = z.object({
+  reference: z.string().regex(/^\d{1,32}$/),
+  confirmedCredit: z.literal(true),
+}).strict();
 const publicConnection = {
   id: true, bankAccount: true, beneficiaryName: true, accountType: true,
   emailAlias: true, status: true, verifiedAt: true,
+  notices: {
+    where: { movementId: { not: null } },
+    orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+    take: 1,
+    select: { receivedAt: true },
+  },
 } satisfies Prisma.SmartPayConnectionSelect;
 
 function presentConnection(connection: Prisma.SmartPayConnectionGetPayload<{ select: typeof publicConnection }>) {
-  return { ...connection, bankAccount: maskBancoGuayaquilAccount(connection.bankAccount), bank: "BANCO_GUAYAQUIL" };
+  const { notices, ...details } = connection;
+  return {
+    ...details,
+    bankAccount: maskBancoGuayaquilAccount(connection.bankAccount),
+    bank: "BANCO_GUAYAQUIL",
+    lastBankNoticeAt: notices[0]?.receivedAt ?? null,
+  };
 }
 
-async function requireOrganizer(req: Request, res: Response, next: NextFunction) {
+async function smartPayAccess(userId: string) {
   const user = await prisma.user.findUnique({
-    where: { id: String(req.user!.id) },
-    select: { role: true },
+    where: { id: userId },
+    select: { role: true, email: true },
   });
-  if (user?.role !== "publisher") return res.sendStatus(403);
+  return canOrganizeSmartPay(user);
+}
+
+router.use(authenticate, (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
-}
-
-router.use(authenticate, requireOrganizer);
+});
+router.get("/availability", async (req, res) => {
+  return res.json({ allowed: await smartPayAccess(String(req.user!.id)) });
+});
+router.use(async (req, res, next) => {
+  if (!await smartPayAccess(String(req.user!.id))) return res.sendStatus(403);
+  next();
+});
 
 router.get("/connections", async (req, res) => {
   const connections = await prisma.smartPayConnection.findMany({
@@ -66,12 +93,144 @@ router.post("/connections", async (req, res) => {
   }
 });
 
-router.patch("/connections/:id/disable", async (req, res) => {
-  const result = await prisma.smartPayConnection.updateMany({
+router.post("/connections/:id/activate", async (req, res) => {
+  const input = activationSchema.safeParse(req.body);
+  if (!input.success) return res.status(400).json({ message: "Confirma el abono de prueba e indica su referencia." });
+
+  const connection = await prisma.smartPayConnection.findFirst({
     where: { id: String(req.params.id), organizerId: String(req.user!.id) },
-    data: { status: "DISABLED" },
+    select: { id: true, status: true, verificationNotice: { select: { movement: { select: { reference: true } } } } },
   });
-  return res.sendStatus(result.count ? 204 : 404);
+  if (!connection) return res.sendStatus(404);
+  if (connection.status === "ACTIVE" && connection.verificationNotice?.movement?.reference === input.data.reference) {
+    return res.sendStatus(204);
+  }
+  if (connection.status !== "PENDING") return res.sendStatus(409);
+
+  const notice = await prisma.smartPayNotice.findFirst({
+    where: { connectionId: connection.id, movement: { reference: input.data.reference } },
+    orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+    select: { id: true },
+  });
+  if (!notice) return res.status(409).json({ message: "La referencia no tiene un aviso recibido para esta cuenta." });
+
+  const updated = await prisma.$transaction(async tx => {
+    const organizerId = String(req.user!.id);
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${organizerId} FOR UPDATE`;
+    const otherAccount = await tx.smartPayConnection.findFirst({
+      where: { organizerId, status: "ACTIVE", id: { not: connection.id } },
+      select: { id: true },
+    });
+    if (otherAccount) return null;
+    return tx.smartPayConnection.updateMany({
+      where: { id: connection.id, status: "PENDING" },
+      data: { status: "ACTIVE", verifiedAt: new Date(), verificationNoticeId: notice.id },
+    });
+  });
+  if (!updated) return res.status(409).json({ message: "Ya tienes una cuenta activa de Banco Guayaquil." });
+  if (updated.count) return res.sendStatus(204);
+  const current = await prisma.smartPayConnection.findUnique({
+    where: { id: connection.id },
+    select: { status: true, verificationNoticeId: true },
+  });
+  return res.sendStatus(current?.status === "ACTIVE" && current.verificationNoticeId === notice.id ? 204 : 409);
+});
+
+router.patch("/connections/:id/disable", async (req, res) => {
+  const connectionId = String(req.params.id);
+  const organizerId = String(req.user!.id);
+  const status = await prisma.$transaction(async tx => {
+    const [connection] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "SmartPayConnection"
+      WHERE "id" = ${connectionId} AND "organizerId" = ${organizerId}
+      FOR UPDATE
+    `;
+    if (!connection) return 404;
+    const linkedEvent = await tx.event.findFirst({ where: { smartPayConnectionId: connectionId }, select: { id: true } });
+    if (linkedEvent) return 409;
+    await tx.smartPayConnection.update({ where: { id: connectionId }, data: { status: "DISABLED" } });
+    return 204;
+  });
+  if (status === 409) return res.status(409).json({ message: "Desvincula la cuenta de todos sus eventos antes de darla de baja." });
+  return res.sendStatus(status);
+});
+
+router.get("/events", async (req, res) => {
+  const organizerId = String(req.user!.id);
+  const events = await prisma.event.findMany({
+    where: {
+      userId: organizerId,
+      OR: [{ publicationStatus: "published", eventDate: { gt: new Date() } }, { smartPayConnectionId: { not: null } }],
+    },
+    orderBy: [{ eventDate: "asc" }, { id: "asc" }],
+    select: { id: true, title: true, eventDate: true, publicationStatus: true, smartPayConnectionId: true, smartPayPaused: true },
+  });
+  return res.json(events);
+});
+
+router.put("/events/:eventId", async (req, res) => {
+  const input = z.object({ connectionId: z.uuid().nullable() }).strict().safeParse(req.body);
+  if (!input.success) return res.sendStatus(400);
+  const organizerId = String(req.user!.id);
+  const eventId = String(req.params.eventId);
+  const connectionId = input.data.connectionId;
+  const status = await prisma.$transaction(async tx => {
+    if (connectionId && !await lockActiveSmartPayConnection(tx, organizerId, connectionId)) return 409;
+    const result = await tx.event.updateMany({
+      where: { id: eventId, userId: organizerId },
+      data: { smartPayConnectionId: connectionId },
+    });
+    return result.count ? 204 : 404;
+  });
+  if (status === 409) return res.status(409).json({ message: "Selecciona una conexión activa de tu organización." });
+  return res.sendStatus(status);
+});
+
+router.patch("/events/:eventId/availability", async (req, res) => {
+  const input = z.object({ paused: z.boolean() }).strict().safeParse(req.body);
+  if (!input.success) return res.sendStatus(400);
+  const where = { id: String(req.params.eventId), userId: String(req.user!.id) };
+  const result = await prisma.event.updateMany({
+    where: {
+      ...where,
+      ...(input.data.paused
+        ? { smartPayConnectionId: { not: null } }
+        : { eventDate: { gt: new Date() }, smartPayConnection: { status: "ACTIVE", organizerId: where.userId } }),
+    },
+    data: { smartPayPaused: input.data.paused },
+  });
+  if (result.count) return res.sendStatus(204);
+  const event = await prisma.event.findFirst({ where, select: { id: true } });
+  if (!event) return res.sendStatus(404);
+  return res.status(409).json({ message: "SmartPay requiere una cuenta vinculada y activa para reactivarse." });
+});
+
+router.get("/reconciliation", async (req, res) => {
+  const page = z.coerce.number().int().min(1).max(10000).default(1).safeParse(req.query.page);
+  if (!page.success) return res.sendStatus(400);
+  return res.json(await listSmartPayReviews(String(req.user!.id), page.data));
+});
+
+router.get("/reconciliation/:attemptId", async (req, res) => {
+  const review = await getSmartPayReview(String(req.user!.id), String(req.params.attemptId));
+  return review ? res.json(review) : res.sendStatus(404);
+});
+
+router.post("/reconciliation/:attemptId/decision", async (req, res) => {
+  const input = reviewDecisionSchema.safeParse(req.body);
+  if (!input.success) return res.status(400).json({ message: "Completa la evidencia del abono o indica el motivo de rechazo." });
+
+  const result = await recordSmartPayReview(String(req.user!.id), String(req.params.attemptId), input.data);
+  if (result.status === "missing") return res.sendStatus(404);
+  if (result.status === "conflict") return res.status(409).json({ reason: result.reason });
+  return res.json(result.review);
+});
+
+router.post("/reconciliation/:attemptId/finalize", async (req, res) => {
+  const result = await finalizeSmartPayReview(String(req.user!.id), String(req.params.attemptId));
+  if (result.status === "missing") return res.sendStatus(404);
+  if (result.status === "conflict") return res.status(409).json({ reason: result.reason });
+  return res.json(result);
 });
 
 function authenticateWorker(req: Request, res: Response, next: NextFunction) {
@@ -93,6 +252,7 @@ smartPayEmailRoutes.post(
     if (!alias.success || !Buffer.isBuffer(req.body) || !req.body.length) return res.sendStatus(400);
 
     const parsed = parseBancoGuayaquilEmail(req.body.toString("utf8"));
+    const origin = req.get("X-SmartPay-Email-Origin") === "BANCO_GUAYAQUIL" ? "BANCO_GUAYAQUIL" : "UNVERIFIED";
     const result = await prisma.$transaction(async tx => {
       const connection = await tx.smartPayConnection.findUnique({
         where: { emailAlias: alias.data },
@@ -125,6 +285,7 @@ smartPayEmailRoutes.post(
           connectionId: connection.id,
           deliveryKey: parsed.deliveryKey,
           status: movement ? "REVIEW_REQUIRED" : "UNPARSED",
+          origin,
           movementId,
           parsedFields: movement && { ...movement, occurredAt: movement.occurredAt.toISOString() },
         },

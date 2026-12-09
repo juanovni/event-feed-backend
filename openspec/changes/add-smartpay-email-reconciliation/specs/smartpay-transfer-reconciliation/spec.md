@@ -19,6 +19,12 @@ SmartPay SHALL asignar un alias exclusivo por conexión de Banco Guayaquil y hab
 
 El checkout SHALL ofrecer SmartPay únicamente en eventos habilitados con conexión activa, mostrar la cuenta de destino, monto exacto en USD y vencimiento, y permitir al comprador informar la referencia de su transferencia para su propia compra pendiente.
 
+#### Scenario: Reserva de entradas para transferir
+
+- **WHEN** el comprador pulsa «Ver datos bancarios» y el backend crea el intento SmartPay
+- **THEN** las entradas quedan reservadas por 15 minutos desde la creación del intento y el paso de confirmación muestra la hora exacta de vencimiento
+- **AND** seleccionar transferencia como método de pago deja el inventario disponible hasta que se crea el intento
+
 #### Scenario: Compra con varios organizadores
 
 - **WHEN** el carrito incluye entradas que se liquidarían en cuentas distintas o pertenecen a distintos organizadores
@@ -75,3 +81,59 @@ SmartPay SHALL exigir que un revisor autorizado para el organizador compruebe el
 
 - **WHEN** un actor solicita consultar o decidir sobre un movimiento ajeno a su organizador
 - **THEN** el sistema deniega el acceso y no revela los datos del movimiento
+
+### Requirement: Configuración de métodos de pago antes de publicar
+
+El formulario de eventos SHALL mostrar PayPhone y permitir elegir una conexión SmartPay activa del organizador antes de enviar el evento a revisión. Mis eventos SHALL permitir ajustar la conexión durante la revisión y después de publicar mientras el evento esté vigente.
+
+#### Scenario: El organizador elige SmartPay
+
+- **WHEN** el organizador envía el evento a revisión con una conexión propia y activa
+- **THEN** la configuración se guarda con el evento y SmartPay se ofrece en el checkout cuando el evento se publique y la conexión siga activa
+
+#### Scenario: Cuenta pendiente de activación
+
+- **WHEN** el organizador quiere usar SmartPay y la cuenta aún está pendiente
+- **THEN** la interfaz muestra el acceso a la configuración de la cuenta y permite continuar con PayPhone mediante confirmación explícita
+
+### Requirement: Integraciones bancarias de SmartPay
+
+Mis ventas SHALL ofrecer una sección de integraciones bancarias con tarjetas para Banco Guayaquil y Banco Pichincha. Mis eventos SHALL enlazar a esa sección para configurar cuentas.
+
+#### Scenario: Configuración de Banco Guayaquil
+
+- **WHEN** el organizador abre la tarjeta de Banco Guayaquil
+- **THEN** puede iniciar los pasos de datos bancarios, conexión de Gmail y verificación del abono, retomar una configuración pendiente o administrar las cuentas activas según su estado
+
+#### Scenario: Banco todavía no disponible
+
+- **WHEN** el organizador consulta la tarjeta de Banco Pichincha
+- **THEN** la tarjeta muestra Próximamente sin una acción de integración
+
+### Requirement: Pausa de SmartPay por evento y protección de la cuenta
+
+El organizador SHALL gestionar sus integraciones desde el menú SmartPay y tener una sola cuenta activa por banco. Los datos bancarios de una cuenta verificada SHALL permanecer fijos. SmartPay SHALL impedir la baja mientras exista un evento vinculado.
+
+#### Scenario: Pausar nuevas transferencias
+
+- **WHEN** el organizador desactiva SmartPay en un evento
+- **THEN** el checkout deja de ofrecerlo e impide iniciar nuevas reservas por transferencia, conservando el vínculo y las reservas existentes
+
+#### Scenario: Reactivar la opción
+
+- **WHEN** el organizador reactiva SmartPay en un evento vigente con una cuenta activa vinculada
+- **THEN** el checkout vuelve a ofrecer transferencia bancaria
+
+### Requirement: Acceso al piloto de producción
+
+En producción, el backend SHALL permitir la configuración de SmartPay y la creación de nuevas reservas únicamente para los eventos del organizador autorizado por `SMARTPAY_PILOT_ORGANIZER_EMAIL`.
+
+#### Scenario: Compra en un evento del organizador piloto
+
+- **WHEN** un comprador inicia el checkout de un evento del organizador autorizado con una conexión activa vinculada y SmartPay habilitado
+- **THEN** puede elegir SmartPay independientemente de su correo como comprador
+
+#### Scenario: Organizador ajeno al piloto
+
+- **WHEN** un organizador ajeno solicita acceso a SmartPay o un comprador intenta iniciar una transferencia para uno de sus eventos
+- **THEN** el backend deniega la configuración y la nueva reserva por transferencia, y PayPhone sigue disponible bajo sus reglas habituales
