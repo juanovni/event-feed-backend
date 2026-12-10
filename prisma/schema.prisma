@@ -700,6 +700,7 @@ model SmartPayConnection {
   createdAt       DateTime                 @default(now())
   notices         SmartPayNotice[] @relation("SmartPayConnectionNotices")
   movements       SmartPayMovement[]
+  statementCredits SmartPayStatementCredit[]
 
   @@index([organizerId])
   events          Event[]
@@ -750,6 +751,8 @@ model SmartPayCheckout {
   amountCents     Int
   reference       String?
   reportedAt      DateTime?
+  orderCode       String? @unique
+  statementCredit SmartPayStatementCredit?
   review          SmartPayReview?
   consumedMovementId String? @unique
   consumedMovement SmartPayMovement? @relation(fields: [consumedMovementId], references: [id], onDelete: Restrict)
@@ -772,4 +775,20 @@ model SmartPayReview {
   movement     SmartPayMovement?       @relation(fields: [movementId], references: [id], onDelete: Restrict)
   evidence     Json
   createdAt    DateTime                @default(now())
+}
+
+model SmartPayStatementCredit {
+  connectionId String
+  connection   SmartPayConnection @relation(fields: [connectionId], references: [id], onDelete: Restrict)
+  document     String
+  orderCode    String
+  bankDate     String
+  amountCents  Int
+  attemptId    String? @unique
+  checkout     SmartPayCheckout? @relation(fields: [attemptId], references: [attemptId], onDelete: Restrict)
+  importedAt   DateTime @default(now())
+
+  @@id([connectionId, document])
+  @@index([connectionId, orderCode])
+  @@index([connectionId, bankDate, amountCents])
 }

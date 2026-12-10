@@ -1,4 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import multer from "multer";
+import { InvalidBankStatement } from "../../services/smartpay/banco-guayaquil-statement";
+import { importSmartPayStatement, retrySmartPayStatementCredit } from "../../services/smartpay/smartpay-statement";
 import express, { NextFunction, Request, Response, Router } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -205,6 +208,28 @@ router.patch("/events/:eventId/availability", async (req, res) => {
   return res.status(409).json({ message: "SmartPay requiere una cuenta vinculada y activa para reactivarse." });
 });
 
+const uploadStatement = multer({ limits: { fileSize: 1024 * 1024, files: 1, fields: 0 } }).single("file");
+
+router.post("/connections/:connectionId/statements", (req, res, next) => {
+  uploadStatement(req, res, error => {
+    if (error instanceof multer.MulterError) {
+      return res.status(400).json({ message: "Selecciona un solo extracto de hasta 1 MB." });
+    }
+    next(error);
+  });
+}, async (req, res) => {
+  if (!req.file || !/\.(txt|xls)$/i.test(req.file.originalname)) {
+    return res.status(400).json({ message: "Adjunta el extracto .txt o .xls de Banco Guayaquil." });
+  }
+  try {
+    const result = await importSmartPayStatement(String(req.user!.id), String(req.params.connectionId), req.file.buffer.toString("utf8"));
+    return result ? res.json(result) : res.sendStatus(404);
+  } catch (error) {
+    if (error instanceof InvalidBankStatement) return res.status(400).json({ message: error.message });
+    throw error;
+  }
+});
+
 router.get("/reconciliation", async (req, res) => {
   const page = z.coerce.number().int().min(1).max(10000).default(1).safeParse(req.query.page);
   if (!page.success) return res.sendStatus(400);
@@ -214,6 +239,11 @@ router.get("/reconciliation", async (req, res) => {
 router.get("/reconciliation/:attemptId", async (req, res) => {
   const review = await getSmartPayReview(String(req.user!.id), String(req.params.attemptId));
   return review ? res.json(review) : res.sendStatus(404);
+});
+
+router.post("/reconciliation/:attemptId/statement-finalize", async (req, res) => {
+  const result = await retrySmartPayStatementCredit(String(req.user!.id), String(req.params.attemptId));
+  return result ? res.json(result) : res.sendStatus(404);
 });
 
 router.post("/reconciliation/:attemptId/decision", async (req, res) => {

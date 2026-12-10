@@ -20,7 +20,7 @@ function presentCheckout(checkout: Checkout) {
     method: "SMARTPAY" as const, status, attemptId: checkout.attemptId, ticketId: attempt.ticketId,
     amountCents: checkout.amountCents, currency: "USD", expiresAt: attempt.abandonAfter,
     bank: "Banco Guayaquil", bankAccount: checkout.bankAccount, beneficiaryName: checkout.beneficiaryName,
-    accountType: checkout.accountType, reference: checkout.reference,
+    accountType: checkout.accountType, reference: checkout.reference, orderCode: checkout.orderCode,
   };
 }
 
