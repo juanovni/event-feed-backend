@@ -49,6 +49,7 @@ async function presentReview(tx: Prisma.TransactionClient, checkout: ReviewCheck
     expiresAt,
     bankOperationAt: bankOperation?.occurredAt ?? null,
     paid: attempt.ticket.isPaid,
+    statementCredit: checkout.statementCredit,
     review: checkout.review,
     ...match,
   };
@@ -67,7 +68,7 @@ export function getSmartPayReview(organizerId: string, attemptId: string) {
 export function listSmartPayReviews(organizerId: string, page: number) {
   return prisma.$transaction(async tx => {
     const checkouts = await tx.smartPayCheckout.findMany({
-      where: { ...organizerScope(organizerId), reference: { not: null } },
+      where: { ...organizerScope(organizerId), OR: [{ reference: { not: null } }, { statementCredit: { isNot: null } }] },
       orderBy: [{ reportedAt: "desc" }, { attemptId: "asc" }],
       skip: (page - 1) * 20,
       take: 21,
@@ -98,7 +99,7 @@ export function recordSmartPayReview(organizerId: string, attemptId: string, inp
         ? { status: "ok", review: checkout.review } as const
         : { status: "conflict", reason: "ALREADY_REVIEWED" } as const;
     }
-    if (!checkout.reference || checkout.attempt.status === "canceled" || checkout.attempt.ticket.isPaid) {
+    if (checkout.statementCredit || !checkout.reference || checkout.attempt.status === "canceled" || checkout.attempt.ticket.isPaid) {
       return { status: "conflict", reason: "NOT_REVIEWABLE" } as const;
     }
 
@@ -138,7 +139,7 @@ export function finalizeSmartPayReview(organizerId: string, attemptId: string) {
       select: reviewCheckout,
     });
     if (!checkout) return { status: "missing" } as const;
-    if (checkout.attempt.status === "approved" && checkout.attempt.ticket.isPaid && checkout.consumedMovementId) {
+    if (checkout.attempt.status === "approved" && checkout.attempt.ticket.isPaid && (checkout.consumedMovementId || checkout.statementCredit)) {
       return { status: "approved", ticketId: checkout.attempt.ticketId } as const;
     }
     if (checkout.review?.decision !== "CREDIT_CONFIRMED" || !checkout.review.movementId) {

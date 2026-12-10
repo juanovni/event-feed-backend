@@ -1,3 +1,4 @@
+import { guayaquilBankDate } from "./banco-guayaquil-statement";
 import type { Prisma } from "@prisma/client";
 import { maskBancoGuayaquilAccount } from "./banco-guayaquil-email";
 
@@ -9,6 +10,7 @@ const reviewCheckout = {
   reference: true,
   consumedMovementId: true,
   reportedAt: true,
+  statementCredit: { select: { document: true, bankDate: true, importedAt: true } },
   review: { select: { attemptId: true, decision: true, reviewerId: true, movementId: true, evidence: true, createdAt: true } },
   connection: { select: { organizerId: true } },
   attempt: {
@@ -59,6 +61,19 @@ export async function reconcileSmartPayCheckout(
     });
     return { reason: unusableNotice ? "ACCOUNT_MISMATCH" : "NOTICE_MISSING" } as const;
   }
+  const claimedStatement = await tx.smartPayStatementCredit.findFirst({
+    where: {
+      connectionId,
+      attemptId: { not: null },
+      OR: [
+        { attemptId: checkout.attemptId },
+        { document: reference },
+        { bankDate: guayaquilBankDate(movement.occurredAt), amountCents: movement.amountCents },
+      ],
+    },
+    select: { document: true },
+  });
+  if (claimedStatement) return { reason: "POSSIBLE_STATEMENT_DUPLICATE" } as const;
   if (movement.notices.some(notice => notice.verifiedConnection)) return { reason: "ACTIVATION_TRANSFER" } as const;
   if (movement.consumedBy) return { reason: "MOVEMENT_ALREADY_USED" } as const;
   if (movement.beneficiaryMasked !== maskBancoGuayaquilAccount(checkout.bankAccount)) return { reason: "ACCOUNT_MISMATCH" } as const;

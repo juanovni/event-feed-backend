@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from "crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import prisma from "../../prisma/client";
 import { resolveEventSocialShare } from "../event/event-social-share.service";
 import { z } from "zod";
@@ -260,6 +260,7 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
           id: paymentId, method, abandonAfter, checkoutKey, preparationFingerprint: fingerprint,
           ...(smartPayConnection ? { smartPayCheckout: { create: {
             connectionId: smartPayConnection.id,
+            orderCode: `TNT${randomBytes(12).toString("hex").toUpperCase()}`,
             bankAccount: smartPayConnection.bankAccount,
             beneficiaryName: smartPayConnection.beneficiaryName,
             accountType: smartPayConnection.accountType,
