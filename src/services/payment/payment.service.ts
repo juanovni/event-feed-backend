@@ -9,6 +9,7 @@ import { getSmartPayCheckout } from "../smartpay/smartpay-checkout";
 import { calculateSettlement, percentageCommission, settlementRates } from "../settlement/settlement.service";
 import { calculatePromoterCommission } from "./promoter-commission";
 import { consumeWhatsAppCheckoutVerification, WhatsAppCheckoutVerificationRequired } from "../whatsapp/whatsapp-checkout-verification.service";
+import { automaticWhatsAppConfirmationEnabled, resolveWhatsAppPurchaseConsent } from "../whatsapp/whatsapp-chat-consent.service";
 import { resolveTicketPurchaseChannel } from "../whatsapp/whatsapp-checkout-link.service";
 import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
 
@@ -238,7 +239,9 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     if (whatsappVerificationCode !== undefined && purchaseChannel !== "WHATSAPP") {
       throw new WhatsAppCheckoutVerificationRequired();
     }
-    const verifiedChat = await consumeWhatsAppCheckoutVerification(tx, userId, whatsappCheckoutToken, whatsappVerificationCode);
+    const verifiedChat = automaticWhatsAppConfirmationEnabled()
+      ? purchaseChannel === "WHATSAPP" ? await resolveWhatsAppPurchaseConsent(tx, event.id, whatsappCheckoutToken) : null
+      : await consumeWhatsAppCheckoutVerification(tx, userId, whatsappCheckoutToken, whatsappVerificationCode);
     const reservationSeconds = smartPayConnection ? SMARTPAY_RESERVATION_MINUTES * 60 : subtotal > 0 ? localAbandonmentSeconds() : undefined;
     const abandonAfter = reservationSeconds ? new Date(Date.now() + reservationSeconds * 1000) : undefined;
     const eventSocialShareId = await resolveEventSocialShare(tx, userId, event.id, eventSocialShareCode);
