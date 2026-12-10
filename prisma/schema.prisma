@@ -691,6 +691,7 @@ model SmartPayConnection {
   organizer       User                     @relation(fields: [organizerId], references: [id], onDelete: Restrict)
   bankAccount     String                   @unique
   beneficiaryName String
+  beneficiaryEmail String?
   accountType     String
   emailAlias      String                   @unique
   status          SmartPayConnectionStatus @default(PENDING)
