@@ -2,8 +2,16 @@ import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 
 const include = {
-  attempt: { select: { status: true, abandonAfter: true, ticketId: true } },
+  attempt: { select: {
+    status: true, abandonAfter: true, ticketId: true,
+    ticket: { select: {
+      itemsInOrder: true,
+      whatsappConfirmation: { select: { status: true } },
+    } },
+  } },
   review: { select: { decision: true } },
+  statementCredit: { select: { document: true } },
+  connection: { select: { beneficiaryEmail: true } },
 } satisfies Prisma.SmartPayCheckoutInclude;
 type Checkout = Prisma.SmartPayCheckoutGetPayload<{ include: typeof include }>;
 
@@ -19,7 +27,11 @@ function presentCheckout(checkout: Checkout) {
   return {
     method: "SMARTPAY" as const, status, attemptId: checkout.attemptId, ticketId: attempt.ticketId,
     amountCents: checkout.amountCents, currency: "USD", expiresAt: attempt.abandonAfter,
+    entryCount: attempt.ticket.itemsInOrder,
+    creditConfirmed: Boolean(checkout.statementCredit || checkout.review?.decision === "CREDIT_CONFIRMED"),
+    whatsappNoticeSent: attempt.ticket.whatsappConfirmation?.status === "sent",
     bank: "Banco Guayaquil", bankAccount: checkout.bankAccount, beneficiaryName: checkout.beneficiaryName,
+    beneficiaryEmail: checkout.connection.beneficiaryEmail,
     accountType: checkout.accountType, reference: checkout.reference, orderCode: checkout.orderCode,
   };
 }

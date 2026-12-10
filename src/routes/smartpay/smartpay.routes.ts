@@ -15,9 +15,11 @@ import { maskBancoGuayaquilAccount, parseBancoGuayaquilEmail } from "../../servi
 const router = Router();
 export const smartPayEmailRoutes = Router();
 const aliasSchema = z.email().max(254).transform(value => value.toLowerCase());
+const beneficiaryEmailSchema = z.string().trim().pipe(z.union([z.literal(""), z.email().max(254)])).transform(email => email || null).nullable();
 const connectionSchema = z.object({
   bankAccount: z.string().regex(/^\d{8,24}$/),
   beneficiaryName: z.string().trim().min(1).max(120),
+  beneficiaryEmail: beneficiaryEmailSchema.optional(),
   accountType: z.enum(["AHORROS", "CORRIENTE"]),
 }).strict();
 const activationSchema = z.object({
@@ -25,7 +27,7 @@ const activationSchema = z.object({
   confirmedCredit: z.literal(true),
 }).strict();
 const publicConnection = {
-  id: true, bankAccount: true, beneficiaryName: true, accountType: true,
+  id: true, bankAccount: true, beneficiaryName: true, beneficiaryEmail: true, accountType: true,
   emailAlias: true, status: true, verifiedAt: true,
   notices: {
     where: { movementId: { not: null } },
@@ -94,6 +96,17 @@ router.post("/connections", async (req, res) => {
     }
     throw error;
   }
+});
+
+router.patch("/connections/:id/beneficiary-email", async (req, res) => {
+  const input = z.object({ beneficiaryEmail: beneficiaryEmailSchema }).strict().safeParse(req.body);
+  if (!input.success) return res.status(400).json({ message: "Ingresa un correo del beneficiario válido." });
+
+  const result = await prisma.smartPayConnection.updateMany({
+    where: { id: String(req.params.id), organizerId: String(req.user!.id) },
+    data: { beneficiaryEmail: input.data.beneficiaryEmail },
+  });
+  return res.sendStatus(result.count ? 204 : 404);
 });
 
 router.post("/connections/:id/activate", async (req, res) => {
