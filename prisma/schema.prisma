@@ -44,6 +44,7 @@ model User {
   username     String    @unique
   description  String?
   email        String    @unique
+  googleSubject String?  @unique
   password     String
   refreshToken String? // para almacenar el último refresh token válido
   avatar       String?
