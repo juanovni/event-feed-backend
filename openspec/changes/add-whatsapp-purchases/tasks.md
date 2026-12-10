@@ -23,6 +23,9 @@
 - [x] 4.2 Vincular la compra al chat verificado y despachar la confirmación tras verificar el pago. Probar un enlace reenviado, reintentos, caída de Meta y plantilla fuera de la ventana de atención.
 - [ ] 4.3 Añadir pantalla de resultado, botón Volver a WhatsApp y enlace a «Mis entradas» de la cuenta compradora. Verificar que un enlace reenviado no expone la compra ni los QR.
 
+- [x] 4.4 Pedir consentimiento en el chat y enviar un aviso genérico al confirmar el pago dentro de 24 horas. Conservar la atribución con o sin aviso.
+- [ ] 4.5 Probar el aviso automático con el número piloto, incluyendo revocación, vencimiento y una compra sin consentimiento.
+
 ## 5. Verificación del piloto
 
 - [ ] 5.1 Ejecutar un recorrido móvil desde una dirección en WhatsApp hasta el detalle, pago, confirmación y retorno al chat. Repetir con cancelación y con cierre del navegador antes del retorno.

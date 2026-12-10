@@ -51,12 +51,12 @@ El sistema SHALL compartir el detalle web y exigir una cuenta autenticada antes 
 
 ### Requirement: Confirmación verificable y entrega de entradas
 
-El sistema SHALL marcar la compra como pagada solo tras verificar con PayPhone la aprobación y su correspondencia con el intento, el importe y la moneda. SHALL habilitar las entradas una sola vez en el historial de la cuenta compradora. Para el flujo de WhatsApp, la web SHALL ofrecer un enlace para volver al chat.
+El sistema SHALL marcar la compra como pagada solo tras confirmar el pago con PayPhone o aprobar el abono conciliado con SmartPay, según corresponda al intento, importe y moneda. SHALL habilitar las entradas una sola vez en el historial de la cuenta compradora. Para el flujo de WhatsApp, la web SHALL ofrecer un enlace para volver al chat.
 
 #### Scenario: Pago aprobado
 
 - **WHEN** el servidor verifica el pago, incluso si el comprador ya cerró la pantalla de resultado
-- **THEN** la compra queda pagada y si la compra tiene un chat verificado se programa una confirmación por WhatsApp con «Ver mis entradas»
+- **THEN** la compra queda pagada y durante el piloto se programa un aviso por WhatsApp si el enlace válido de compra apunta a un chat con consentimiento registrado al preparar el pago
 
 #### Scenario: Pendiente o cancelado
 
@@ -70,7 +70,7 @@ El sistema SHALL marcar la compra como pagada solo tras verificar con PayPhone l
 
 ### Requirement: Privacidad de la conversación y de las entradas
 
-El sistema SHALL aceptar únicamente eventos auténticos del canal, deduplicar mensajes entrantes y usar los datos del comprador para la búsqueda y su compra. SHALL exigir la cuenta autorizada para visualizar entradas o QR. SHALL verificar que el comprador controla el chat destinatario antes de enviar datos de compra.
+El sistema SHALL aceptar únicamente eventos auténticos del canal, deduplicar mensajes entrantes y usar los datos del comprador para la búsqueda y su compra. SHALL exigir la cuenta autorizada para visualizar entradas o QR. Durante el piloto SHALL registrar el consentimiento explícito en el chat de origen, permitir revocarlo y enviar solo un aviso genérico con enlace al historial autenticado.
 
 #### Scenario: Enlace reenviado
 
@@ -79,13 +79,18 @@ El sistema SHALL aceptar únicamente eventos auténticos del canal, deduplicar m
 
 #### Scenario: Enlace de compra reenviado
 
-- **WHEN** alguien compra mediante un enlace del asistente reenviado y el chat original carece de verificación para esa compra
-- **THEN** la compra figura en la cuenta compradora y el chat original no recibe datos de pago ni de entradas
+- **WHEN** alguien compra mediante un enlace del asistente reenviado y el chat original había aceptado avisos
+- **THEN** la compra figura en la cuenta compradora y el chat original solo podrá recibir el aviso genérico. El importe, datos del comprador y QR quedan en la cuenta compradora
 
 #### Scenario: Confirmación fuera de la ventana de atención
 
 - **WHEN** el envío se procesa fuera de la ventana de atención aplicable
-- **THEN** usa una plantilla transaccional aprobada si está habilitada y mantiene el acceso a las entradas desde la pantalla web autorizada
+- **THEN** durante el piloto se omite el aviso y las entradas siguen disponibles en la cuenta compradora. La ventana se mide desde el último mensaje entrante del destinatario
+
+#### Scenario: El chat omite o retira el consentimiento
+
+- **WHEN** el chat no responde «ACEPTO AVISOS» antes de preparar la compra, o responde «CANCELAR AVISOS» antes de despachar la confirmación
+- **THEN** se emiten las entradas tras confirmar el pago y no se envía el aviso. La atribución de un enlace válido sigue siendo `WHATSAPP`
 
 ### Requirement: Canal de origen de la compra
 

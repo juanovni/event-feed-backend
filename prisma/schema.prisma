@@ -615,10 +615,19 @@ enum WhatsAppConfirmationStatus {
   skipped
 }
 
+model WhatsAppChatConsent {
+  contactHash    String   @id
+  lastInboundAt  DateTime
+  promptedAt     DateTime?
+  decisionAt     DateTime?
+  allowed        Boolean  @default(false)
+}
+
 model WhatsAppPurchaseConfirmation {
   ticketId          String                     @id
   recipient         String
   verifiedAt        DateTime
+  usesChatConsent   Boolean                    @default(false)
   status            WhatsAppConfirmationStatus @default(pending)
   attempts          Int                        @default(0)
   nextAttemptAt     DateTime                   @default(now())

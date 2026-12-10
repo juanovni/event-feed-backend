@@ -7,6 +7,8 @@ import {
   WhatsAppSendRejected,
 } from "../notification/whatsapp.service";
 
+import { automaticWhatsAppConfirmationEnabled, canSendWhatsAppPurchaseNotice } from "./whatsapp-chat-consent.service";
+
 const dateFormat = new Intl.DateTimeFormat("es-EC", { dateStyle: "full", timeZone: "America/Guayaquil" });
 const timeFormat = new Intl.DateTimeFormat("es-EC", { timeStyle: "short", timeZone: "America/Guayaquil" });
 
@@ -26,7 +28,7 @@ export async function processWhatsAppConfirmations(appUrl: URL) {
   const ticketsUrl = new URL("/tickets", appUrl).href;
 
   for (const delivery of deliveries) {
-    const { ticketId, recipient, verifiedAt, attempts } = delivery;
+    const { ticketId, recipient, verifiedAt, attempts, usesChatConsent } = delivery;
     const claimed = await prisma.whatsAppPurchaseConfirmation.updateMany({
       where: { ticketId, status: "pending", nextAttemptAt: { lte: new Date() } },
       data: { status: "sending", attempts: { increment: 1 } },
@@ -34,14 +36,18 @@ export async function processWhatsAppConfirmations(appUrl: URL) {
     if (!claimed.count) continue;
 
     const withinWindow = Date.now() - verifiedAt.getTime() < replyWindowMs;
-    if (!withinWindow && (!templateName || useRichTemplate)) {
-      await prisma.whatsAppPurchaseConfirmation.update({ where: { ticketId }, data: { status: "skipped" } });
-      continue;
-    }
     let providerMessageId: string | undefined;
     try {
+      if (usesChatConsent
+        ? !automaticWhatsAppConfirmationEnabled() || !await canSendWhatsAppPurchaseNotice(recipient, verifiedAt)
+        : !withinWindow && (!templateName || useRichTemplate)) {
+        await prisma.whatsAppPurchaseConfirmation.update({ where: { ticketId }, data: { status: "skipped" } });
+        continue;
+      }
       const sendText = () => sendWhatsAppText(recipient, `Tu compra fue confirmada.\nVer mis entradas: ${ticketsUrl}`);
-      if (withinWindow && useRichTemplate && hasImage) {
+      if (usesChatConsent) {
+        providerMessageId = await sendText();
+      } else if (withinWindow && useRichTemplate && hasImage) {
         const ticket = await prisma.ticket.findUnique({
           where: { id: ticketId, isPaid: true },
           select: {

@@ -4,6 +4,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import prisma from "../../prisma/client";
 
+import { automaticWhatsAppConfirmationEnabled, recordWhatsAppChatActivity } from "../../services/whatsapp/whatsapp-chat-consent.service";
+
 const router = Router();
 
 const notification = z.object({
@@ -71,7 +73,16 @@ router.post("/webhook", express.raw({ type: "application/json", inflate: false }
 
   if (messages.length) {
     try {
-      await prisma.whatsAppInboundMessage.createMany({ data: messages, skipDuplicates: true });
+      if (automaticWhatsAppConfirmationEnabled()) {
+        await prisma.$transaction(async tx => {
+          const inserted = await tx.whatsAppInboundMessage.createManyAndReturn({
+            data: messages, skipDuplicates: true, select: { payload: true },
+          });
+          for (const message of inserted) await recordWhatsAppChatActivity(tx, message.payload);
+        });
+      } else {
+        await prisma.whatsAppInboundMessage.createMany({ data: messages, skipDuplicates: true });
+      }
     } catch {
       return res.sendStatus(503);
     }

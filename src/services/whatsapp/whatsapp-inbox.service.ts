@@ -5,6 +5,7 @@ import { coordinatesSchema } from "./whatsapp-catalog-filters";
 import { buildWhatsAppCatalogReply } from "./whatsapp-catalog.service";
 
 import { verifyWhatsAppCheckoutMessage } from "./whatsapp-checkout-verification.service";
+import { automaticWhatsAppConfirmationEnabled, chatConsentCommand, promptForWhatsAppPurchaseConsent, whatsappChatKey } from "./whatsapp-chat-consent.service";
 import { processWhatsAppConfirmations } from "./whatsapp-purchase-confirmation.service";
 
 const messageMetadata = z.object({
@@ -45,7 +46,20 @@ export async function processWhatsAppInbox(appUrl: URL) {
       const { from, timestamp } = parsed.data;
       const verificationMessage = parsed.data.type === "text"
         && await verifyWhatsAppCheckoutMessage(from, parsed.data.text.body, Number(timestamp) * 1000);
-      if (parsed.data.type === "button" && parsed.data.button.payload === WHATSAPP_PURCHASE_HELP) {
+      const consentCommand = automaticWhatsAppConfirmationEnabled() && parsed.data.type === "text"
+        ? chatConsentCommand(parsed.data.text.body) : null;
+      if (consentCommand) {
+        const consent = await prisma.whatsAppChatConsent.findUnique({
+          where: { contactHash: whatsappChatKey(from) },
+          select: { allowed: true },
+        });
+        const reply = consent?.allowed
+          ? "Recibirás avisos de tus compras en este chat mientras la ventana de atención esté abierta."
+          : consentCommand === "revoke"
+            ? "Dejaremos de enviarte avisos de compras por WhatsApp."
+            : "Busca un evento para recibir la invitación a activar los avisos de compra.";
+        await sendWhatsAppText(from, reply);
+      } else if (parsed.data.type === "button" && parsed.data.button.payload === WHATSAPP_PURCHASE_HELP) {
         const ticketsUrl = new URL("/tickets", appUrl).href;
         await sendWhatsAppText(from, `Para consultar tus entradas, inicia sesión con la cuenta que usaste para comprar: ${ticketsUrl}\nSi no ves tus entradas, revisa el correo de confirmación y verifica que estés en la cuenta correcta.`);
       } else if (!verificationMessage) {
@@ -80,6 +94,9 @@ export async function processWhatsAppInbox(appUrl: URL) {
             }
             await sendWhatsAppText(from, reply.text);
           }
+        }
+        if (automaticWhatsAppConfirmationEnabled() && (typeof reply !== "string" || reply.includes("Ver evento y comprar:"))) {
+          await promptForWhatsAppPurchaseConsent(from, new Date(Number(timestamp) * 1000));
         }
       }
       await prisma.whatsAppInboundMessage.update({ where: { id: message.id }, data: { status: "processed", ...redactedLocation } });
