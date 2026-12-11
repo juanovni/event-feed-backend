@@ -7,7 +7,11 @@ export const EventTicketTypeDto = z.object({
   name: z.string().min(1, "El nombre del ticket es obligatorio"),
   price: z.coerce.number().min(0),
   quantity: z.coerce.number().int().min(1),
-  validUntil: z.coerce.date().nullable().optional()
+  validUntil: z.coerce.date().nullable().optional(),
+  tableDetails: z.object({
+    capacity: z.number().int().positive(),
+    location: z.string().trim().min(1).max(120).nullable(),
+  }).optional(),
 });
 
 const optionalCoordinate = (min: number, max: number) =>
