@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { getSmartPayCheckout, reportSmartPayReference } from "../../services/smartpay/smartpay-checkout";
 import { authenticate } from "../../middlewares/auth";
-import { cancelSmartPayPayment, confirmPayment, preparePayment, quotePayment } from "../../services/payment/payment.service";
+import { cancelSmartPayPayment, confirmPayment, preparePayment, quotePayment, reconcilePayphoneFailure } from "../../services/payment/payment.service";
 
 import {
   createWhatsAppCheckoutVerification,
@@ -30,6 +30,28 @@ router.get("/attempts/:attemptId", authenticate, async (req, res, next) => {
   try {
     const purchase = await getPurchaseStatus(String(req.user!.id), id.data);
     return purchase ? res.json(purchase) : res.sendStatus(404);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/attempts/:attemptId/check", authenticate, async (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  const id = z.string().uuid().safeParse(req.params.attemptId);
+  if (!id.success) return res.sendStatus(404);
+  const userId = String(req.user!.id);
+  try {
+    const purchase = await getPurchaseStatus(userId, id.data);
+    if (!purchase) return res.sendStatus(404);
+    if (purchase.method !== "PAYPHONE" || !["pending", "awaiting_payment"].includes(purchase.status)) {
+      return res.json(purchase);
+    }
+    try {
+      await reconcilePayphoneFailure(userId, id.data);
+    } catch {
+      return res.status(502).json({ message: "No pudimos verificar el pago con PayPhone." });
+    }
+    return res.json(await getPurchaseStatus(userId, id.data));
   } catch (error) {
     return next(error);
   }
