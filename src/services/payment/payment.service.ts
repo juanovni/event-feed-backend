@@ -440,6 +440,44 @@ export function startLocalPaymentAbandonment() {
   void poll();
 }
 
+export async function reconcilePayphoneFailure(userId: string, attemptId: string) {
+  const attempt = await prisma.paymentAttempt.findFirst({
+    where: { id: attemptId, method: "PAYPHONE", status: "pending", ticket: { userId, isPaid: false } },
+    select: { providerId: true, ticket: { select: { total: true, settlement: { select: { currency: true } } } } },
+  });
+  if (!attempt) return;
+
+  const { token, currency } = configuration();
+  const url = `https://pay.payphonetodoesposible.com/api/Sale/client/${encodeURIComponent(attemptId)}`;
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error("No se pudo consultar el pago con PayPhone.");
+
+  const transaction = z.object({
+    clientTransactionId: z.literal(attemptId),
+    transactionId: z.number().int().positive(),
+    statusCode: z.number().int(),
+    transactionStatus: z.string().optional(),
+    amount: z.literal(Math.round(attempt.ticket.total * 100)),
+    currency: z.literal(attempt.ticket.settlement?.currency ?? currency),
+  });
+  const body: unknown = await response.json();
+  // PayPhone lookups can return a list for a merchant reference.
+  const result = transaction.safeParse(Array.isArray(body) && body.length === 1 ? body[0] : body);
+  if (!result.success || (attempt.providerId && attempt.providerId !== String(result.data.transactionId))) {
+    throw new Error("PayPhone no devolvió un resultado verificable para este intento.");
+  }
+  if (result.data.statusCode === 2) {
+    if (result.data.transactionStatus !== "Canceled") {
+      throw new Error("El estado del pago no es definitivo.");
+    }
+    await releasePendingPayment(attemptId, { status: "canceled", userId });
+  }
+}
+
 export async function confirmPayment(userId: string, id: unknown, clientTransactionId: unknown, cancelProof?: unknown) {
   if (id === "0" || id === 0) {
     const token = process.env.PAYPHONE_TOKEN;
