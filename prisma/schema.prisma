@@ -794,3 +794,20 @@ model SmartPayStatementCredit {
   @@index([connectionId, orderCode])
   @@index([connectionId, bankDate, amountCents])
 }
+
+model HomeBannerSlide {
+  id              String   @id @default(uuid())
+  title           String
+  subtitle        String
+  buttonLabel     String
+  spanText        String
+  mobileImageUrl  String
+  tabletImageUrl  String
+  desktopImageUrl String
+  eventUrl        String
+  isActive        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isActive, createdAt])
+}

@@ -71,6 +71,21 @@ router.get("/nearby", async (req, res) => {
 });
 
 // Rutas públicas (sin requerir login)
+router.get("/home-banners", async (_req, res, next) => {
+  try {
+    const slides = await prisma.homeBannerSlide.findMany({
+      where: { isActive: true },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      select: {
+        id: true, title: true, subtitle: true, buttonLabel: true, spanText: true,
+        mobileImageUrl: true, tabletImageUrl: true, desktopImageUrl: true, eventUrl: true,
+      },
+    });
+    return res.json(slides);
+  } catch (error) {
+    next(error);
+  }
+});
 router.get("/slug/:slug", optionalAuth, getEventBySlugController);
 router.get("/id/:eventId", optionalAuth, getEventByIdController);
 router.get("/user/:userId", optionalAuth, getEventsByUserIdController);
