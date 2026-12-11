@@ -10,8 +10,30 @@ import {
 } from "../../services/whatsapp/whatsapp-checkout-verification.service";
 
 import { PaymentPreparationConflict } from "../../services/payment/payment-preparation.service";
+import { getPendingPurchases, getPurchaseStatus } from "../../services/payment/payment-recovery.service";
 
 const router = Router();
+
+router.get("/pending", authenticate, async (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    return res.json(await getPendingPurchases(String(req.user!.id)));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/attempts/:attemptId", authenticate, async (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  const id = z.string().uuid().safeParse(req.params.attemptId);
+  if (!id.success) return res.sendStatus(404);
+  try {
+    const purchase = await getPurchaseStatus(String(req.user!.id), id.data);
+    return purchase ? res.json(purchase) : res.sendStatus(404);
+  } catch (error) {
+    return next(error);
+  }
+});
 
 router.post("/whatsapp-verification", authenticate, async (req, res) => {
   res.set("Cache-Control", "no-store");

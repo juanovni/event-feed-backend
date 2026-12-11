@@ -56,6 +56,7 @@ export const getEvents = async (authUserId?: string, isFollowing?: boolean) => {
           price: true,
           quantity: true,
           validUntil: true,
+          tableDetails: true,
         }
       },
       //attendees: true,
@@ -238,6 +239,7 @@ export const getEventBySlug = async (slug: string, authUserId?: string) => {
           price: true,
           quantity: true,
           validUntil: true,
+          tableDetails: true,
         }
       },
       userStatus: true,
@@ -372,6 +374,7 @@ export const getEventById = async (eventId: string, authUserId?: string) => {
           price: true,
           quantity: true,
           validUntil: true,
+          tableDetails: true,
         }
       },
       userStatus: true,
@@ -503,6 +506,7 @@ export const getEventsByUserId = async (userId: string, authUserId?: string) => 
           price: true,
           quantity: true,
           validUntil: true,
+          tableDetails: true,
         }
       },
       userStatus: true,
@@ -739,6 +743,7 @@ export const createEvent = async (
   };
   const tickets = eventTicketTypes.map(ticket => ({
     name: ticket.name, price: ticket.price, quantity: ticket.quantity, validUntil: ticket.validUntil ?? null,
+    tableDetails: ticket.tableDetails,
   }));
   const image = uploadedUrl
     ? { url: uploadedUrl, userId, type: "event" as const, status: "approved" as const }

@@ -18,7 +18,7 @@ const select = {
   publicationStatus: true, submittedCommissionValue: true, platformCommissionType: true,
   platformCommissionValue: true, platformCommissionTaxRate: true, reviewNote: true, reviewedAt: true,
   updatedAt: true, user: { select: { name: true, username: true } },
-  eventTicketTypes: { select: { id: true, name: true, price: true, quantity: true, validUntil: true } },
+  eventTicketTypes: { select: { id: true, name: true, price: true, quantity: true, validUntil: true, tableDetails: true } },
 } as const;
 
 async function estimateTickets(

@@ -199,6 +199,7 @@ model EventTicketType {
   price      Float
   quantity   Int
   validUntil DateTime?
+  tableDetails Json?
 
   event   Event  @relation(fields: [eventId], references: [id])
   eventId String
