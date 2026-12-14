@@ -1,11 +1,21 @@
+import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
+import { hasFreeAdmission } from "./admission-statistics.service";
 
-async function isManager(userId: string, eventId: string) {
-  const [user, event] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: { role: true } }),
-    prisma.event.findUnique({ where: { id: eventId }, select: { userId: true } }),
-  ]);
-  return !!event && (user?.role === "admin" || (user?.role === "publisher" && event.userId === userId));
+import { AdmissionAccessDenied, effectiveWindow, isAdmissionManager as isManager, temporalStatus } from "./admission-policy.service";
+export { AdmissionAccessDenied } from "./admission-policy.service";
+
+const admissionFields = { admissionOpensAt: true, admissionClosesAt: true, admissionTimeZone: true } as const;
+
+function passTiming(
+  event: { admissionOpensAt: Date | null; admissionClosesAt: Date | null; admissionTimeZone: string | null },
+  expiresAt: Date | null,
+  session?: { name: string; opensAt: Date; closesAt: Date } | null,
+) {
+  const window = effectiveWindow({ opensAt: event.admissionOpensAt, closesAt: event.admissionClosesAt }, session);
+  return { expiresAt, ...window, timeZone: event.admissionTimeZone, sessionName: session?.name ?? null,
+    admissionStatus: temporalStatus(expiresAt, window, new Date()) };
 }
 
 export async function inviteStaff(actorId: string, eventId: string, email: string) {
@@ -60,25 +70,23 @@ export async function listPasses(userId: string, accessId: string) {
     const eventId = accessId.slice("attendance-".length);
     const attendance = await prisma.eventAttendance.findUnique({
       where: { userId_eventId: { userId, eventId } },
-      include: { event: { select: { title: true, cost: true, eventTicketTypes: { select: { price: true } } } } },
+      include: { event: { select: { title: true, cost: true, ...admissionFields, eventTicketTypes: { select: { price: true } } } } },
     });
     if (!attendance) throw new Error("Acceso no encontrado.");
-    const hasFreeAccess = attendance.event.eventTicketTypes.length
-      ? attendance.event.eventTicketTypes.some(type => type.price === 0)
-      : attendance.event.cost === 0;
-    if (!hasFreeAccess) throw new Error("Acceso no encontrado.");
+    if (!hasFreeAdmission(attendance.event)) throw new Error("Acceso no encontrado.");
     await prisma.admissionPass.createMany({
       data: [{ eventId, userId, attendanceId: attendance.id }],
       skipDuplicates: true,
     });
-    return prisma.admissionPass.findMany({
+    const passes = await prisma.admissionPass.findMany({
       where: { userId, attendanceId: attendance.id },
       select: { id: true, token: true, redeemedAt: true },
     });
+    return passes.map(pass => ({ ...pass, ...passTiming(attendance.event, attendance.admissionExpiresAt) }));
   }
   const ticket = await prisma.ticket.findFirst({
     where: { id: accessId, userId, isPaid: true },
-    include: { TicketItem: true },
+    include: { TicketItem: { include: { event: { select: admissionFields }, admissionSession: true } } },
   });
   if (!ticket) throw new Error("Entrada no encontrada.");
   const data = ticket.TicketItem.flatMap(item => Array.from({ length: item.quantity }, (_, unitIndex) => ({
@@ -93,49 +101,134 @@ export async function listPasses(userId: string, accessId: string) {
   const typeIds = ticket.TicketItem.map(item => item.eventTicketTypeId).filter((id): id is string => id !== null);
   const types = await prisma.eventTicketType.findMany({ where: { id: { in: typeIds } }, select: { id: true, name: true } });
   return passes.map(pass => {
-    const item = ticket.TicketItem.find(entry => entry.id === pass.ticketItemId);
-    return { ...pass, name: types.find(type => type.id === item?.eventTicketTypeId)?.name ?? "Entrada" };
+    const item = ticket.TicketItem.find(entry => entry.id === pass.ticketItemId)!;
+    return { ...pass, ...passTiming(item.event, item.admissionExpiresAt, item.admissionSession), name: types.find(type => type.id === item.eventTicketTypeId)?.name ?? "Entrada" };
   });
 }
 
-export async function redeemPass(actorId: string, eventId: string, token: string) {
+async function requireRedeemAccess(actorId: string, eventId: string) {
   const allowed = await isManager(actorId, eventId) || !!await prisma.eventAccessAssignment.findFirst({
     where: { userId: actorId, eventId, status: "accepted" }, select: { id: true },
   });
-  if (!allowed) throw new Error("No autorizado.");
-  if (typeof token !== "string" || !/^[0-9a-f-]{36}$/i.test(token)) {
-    await prisma.admissionScan.create({ data: { eventId, actorId, result: "invalid" } });
-    return { status: "invalid" };
-  }
-  return prisma.$transaction(async tx => {
-    const pass = await tx.admissionPass.findUnique({
-      where: { token },
-      include: { ticketItem: { include: { ticket: { select: { isPaid: true } } } } },
-    });
-    if (!pass || pass.eventId !== eventId || (pass.ticketItem && !pass.ticketItem.ticket.isPaid)) {
-      await tx.admissionScan.create({ data: { eventId, actorId, result: "invalid" } });
-      return { status: "invalid" };
-    }
-    const changed = await tx.admissionPass.updateMany({
-      where: { id: pass.id, redeemedAt: null },
-      data: { redeemedAt: new Date(), redeemedBy: actorId },
-    });
-    const current = await tx.admissionPass.findUnique({ where: { id: pass.id }, select: { redeemedAt: true } });
-    const status = changed.count ? "redeemed" : "already_redeemed";
-    await tx.admissionScan.create({ data: { eventId, actorId, passId: pass.id, result: status } });
-    const type = pass.ticketItem?.eventTicketTypeId
-      ? await tx.eventTicketType.findUnique({ where: { id: pass.ticketItem.eventTicketTypeId }, select: { name: true } })
-      : null;
-    return { status, redeemedAt: current?.redeemedAt, ticketName: type?.name ?? "Entrada" };
+  if (!allowed) throw new AdmissionAccessDenied("No autorizado.");
+}
+
+export async function getAdmissionSchedule(actorId: string, eventId: string) {
+  await requireRedeemAccess(actorId, eventId);
+  return prisma.admissionSession.findMany({
+    where: { eventId }, select: { id: true, name: true }, orderBy: { opensAt: "asc" },
   });
+}
+
+async function findReceipt(db: Prisma.TransactionClient, actorId: string, eventId: string, attemptId: string) {
+  const scan = await db.admissionScan.findFirst({
+    where: { id: attemptId, actorId, eventId },
+    select: {
+      result: true, receipt: true, reversal: { select: { createdAt: true } },
+      pass: { select: { redeemedAt: true, ticketItem: { select: { eventTicketTypeId: true } } } },
+    },
+  });
+  if (!scan) return null;
+  if (scan.receipt && typeof scan.receipt === "object" && !Array.isArray(scan.receipt)) {
+    return scan.reversal ? { ...scan.receipt, reversedAt: scan.reversal.createdAt } : scan.receipt;
+  }
+  if (scan.result === "invalid") return { status: "invalid" };
+  const typeId = scan.pass?.ticketItem?.eventTicketTypeId;
+  const type = typeId ? await db.eventTicketType.findUnique({ where: { id: typeId }, select: { name: true } }) : null;
+  return { status: scan.result, redeemedAt: scan.pass?.redeemedAt, ticketName: type?.name ?? "Entrada" };
+}
+
+export async function getRedeemReceipt(actorId: string, eventId: string, attemptId: string) {
+  await requireRedeemAccess(actorId, eventId);
+  return findReceipt(prisma, actorId, eventId, attemptId);
+}
+
+export async function redeemPass(actorId: string, eventId: string, token: string, attemptId?: string, sessionId?: string) {
+  await requireRedeemAccess(actorId, eventId);
+  try {
+    return await prisma.$transaction(async tx => {
+      if (attemptId) {
+        const receipt = await findReceipt(tx, actorId, eventId, attemptId);
+        if (receipt) return receipt;
+      }
+      // Concurrent readers share the policy lock; a policy edit cannot interleave with the decision.
+      await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR SHARE`;
+      const validToken = typeof token === "string" && /^[0-9a-f-]{36}$/i.test(token);
+      // Serialize reads and writes for a single pass with both redemption and reversal.
+      if (validToken) await tx.$queryRaw`SELECT "id" FROM "AdmissionPass" WHERE "token" = ${token} AND "eventId" = ${eventId} FOR UPDATE`;
+      const pass = validToken
+        ? await tx.admissionPass.findUnique({
+          where: { token },
+          include: {
+            event: { select: admissionFields },
+            attendance: { select: { admissionExpiresAt: true } },
+            ticketItem: { include: { ticket: { select: { isPaid: true } }, admissionSession: true } },
+          },
+        })
+        : null;
+      const scan = { id: attemptId ?? randomUUID(), eventId, actorId };
+      if (!pass || pass.eventId !== eventId || (pass.ticketItem && !pass.ticketItem.ticket.isPaid)) {
+        await tx.admissionScan.create({ data: { ...scan, result: "invalid" } });
+        return { status: "invalid" };
+      }
+      if ((pass.ticketItem?.admissionSessionId ?? null) !== (sessionId ?? null)) {
+        const receipt = { status: "wrong_session", sessionName: pass.ticketItem?.admissionSession?.name ?? null };
+        await tx.admissionScan.create({ data: { ...scan, passId: pass.id, result: receipt.status, receipt } });
+        return receipt;
+      }
+      const now = new Date();
+      const expiresAt = pass.ticketItem?.admissionExpiresAt ?? pass.attendance?.admissionExpiresAt ?? null;
+      const window = effectiveWindow({
+        opensAt: pass.event.admissionOpensAt, closesAt: pass.event.admissionClosesAt,
+      }, pass.ticketItem?.admissionSession);
+      const denied = temporalStatus(expiresAt, window, now);
+      if (denied) {
+        const boundary = denied === "expired" ? expiresAt : denied === "too_early" ? window.opensAt : window.closesAt;
+        const receipt = { status: denied, boundary: boundary!.toISOString(), timeZone: pass.event.admissionTimeZone };
+        await tx.admissionScan.create({ data: { ...scan, passId: pass.id, result: denied, createdAt: now, receipt } });
+        return receipt;
+      }
+      const changed = await tx.admissionPass.updateMany({
+        where: { id: pass.id, redeemedAt: null },
+        data: { redeemedAt: now, redeemedBy: actorId, activeScanId: scan.id },
+      });
+      const current = await tx.admissionPass.findUnique({ where: { id: pass.id }, select: { redeemedAt: true } });
+      const status = changed.count ? "redeemed" : "already_redeemed";
+      const type = pass.ticketItem?.eventTicketTypeId
+        ? await tx.eventTicketType.findUnique({ where: { id: pass.ticketItem.eventTicketTypeId }, select: { name: true } })
+        : null;
+      const receipt = { status, redeemedAt: current?.redeemedAt?.toISOString() ?? null, ticketName: type?.name ?? "Entrada" };
+      // Store the outcome so a retry still reports the original decision after the window closes.
+      await tx.admissionScan.create({ data: { ...scan, passId: pass.id, result: status, createdAt: now, receipt } });
+      return receipt;
+    });
+  } catch (error) {
+    if (attemptId && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const receipt = await findReceipt(prisma, actorId, eventId, attemptId);
+      if (receipt) return receipt;
+    }
+    throw error;
+  }
 }
 
 export async function scanHistory(actorId: string, eventId: string) {
   if (!await isManager(actorId, eventId)) throw new Error("No autorizado.");
-  return prisma.admissionScan.findMany({
+  const scans = await prisma.admissionScan.findMany({
     where: { eventId },
-    select: { id: true, result: true, createdAt: true, actor: { select: { name: true, username: true } } },
-    orderBy: { createdAt: "desc" },
+    select: {
+      id: true, result: true, createdAt: true, reason: true,
+      actor: { select: { name: true, username: true } },
+      pass: { select: { activeScanId: true } },
+      originalScan: { select: { createdAt: true } },
+      reversal: { select: { createdAt: true } },
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 100,
   });
+  return scans.map(({ pass, reversal, originalScan, ...scan }) => ({
+    ...scan,
+    canReverse: scan.result === "redeemed" && pass?.activeScanId === scan.id,
+    reversedAt: reversal?.createdAt,
+    originalAt: originalScan?.createdAt,
+  }));
 }

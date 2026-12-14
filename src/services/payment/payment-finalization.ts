@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { snapshotPurchaseAdmission } from "../admission/admission-policy.service";
 
 type ReservedAttempt = {
   id: string;
@@ -12,6 +13,7 @@ export async function completeReservedPayment(
 ) {
   const paymentId = attempt.id;
   const userId = attempt.ticket.userId;
+  const expiryByEvent = await snapshotPurchaseAdmission(tx, attempt.ticketId);
   await tx.paymentAttempt.update({ where: { id: paymentId }, data: { status: "approved", providerId: transactionId } });
   await tx.ticket.update({ where: { id: attempt.ticketId }, data: { isPaid: true, paidAt: new Date(), transactionId } });
   await tx.whatsAppPurchaseConfirmation.updateMany({
@@ -19,7 +21,7 @@ export async function completeReservedPayment(
     data: { status: "pending", nextAttemptAt: new Date() },
   });
   for (const eventId of new Set(attempt.ticket.TicketItem.map(item => item.eventId))) {
-    const created = await tx.eventAttendance.createMany({ data: [{ eventId, userId }], skipDuplicates: true });
+    const created = await tx.eventAttendance.createMany({ data: [{ eventId, userId, admissionExpiresAt: expiryByEvent.get(eventId) }], skipDuplicates: true });
     if (created.count) await tx.event.update({ where: { id: eventId }, data: { attendees: { increment: 1 } } });
   }
   return { status: "approved", ticketId: attempt.ticketId } as const;
