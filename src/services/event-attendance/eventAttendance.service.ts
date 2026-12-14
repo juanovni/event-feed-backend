@@ -1,4 +1,5 @@
 import prisma from "../../prisma/client";
+import { lockAdmissionEvents } from "../admission/admission-policy.service";
 import { sendEventRegistrationTemplate } from "../notification/whatsapp.service";
 //import { AttendEventDtoType } from "../../dtos/event/event-attendance.dto";
 
@@ -40,24 +41,17 @@ export const attendEvent = async (userId: string, eventId: string) => {
     if (!paidTicket) throw new Error("Se requiere una entrada pagada para confirmar la asistencia");
   }
 
-  // Verificar si ya existe la asistencia
-  const existing = await prisma.eventAttendance.findUnique({
-    where: { userId_eventId: { userId, eventId } },
+  const registered = await prisma.$transaction(async tx => {
+    await lockAdmissionEvents(tx, [eventId]);
+    const current = await tx.event.findUniqueOrThrow({ where: { id: eventId }, select: { admissionExpiresAt: true } });
+    const result = await tx.eventAttendance.createMany({
+      data: [{ userId, eventId, admissionExpiresAt: current.admissionExpiresAt }],
+      skipDuplicates: true,
+    });
+    if (result.count) await tx.event.update({ where: { id: eventId }, data: { attendees: { increment: 1 } } });
+    return result.count > 0;
   });
-
-  if (existing) {
-    return { message: "Ya estás registrado", attending: true };
-  }
-
-  // Registrar asistencia
-  await prisma.eventAttendance.create({
-    data: { userId, eventId },
-  });
-
-  await prisma.event.update({
-    where: { id: eventId },
-    data: { attendees: { increment: 1 } },
-  });
+  if (!registered) return { message: "Ya estás registrado", attending: true };
 
   try {
     const attendee = await prisma.user.findUnique({

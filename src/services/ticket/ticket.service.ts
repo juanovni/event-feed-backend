@@ -1,3 +1,4 @@
+import { snapshotPurchaseAdmission } from "../admission/admission-policy.service";
 // src/services/ticket.service.ts
 import { CreateTicketDto } from "../../dtos/ticket/ticket.dto";
 import prisma from "../../prisma/client";
@@ -137,34 +138,37 @@ export class TicketService {
   }
 
   async markAsPaid(ticketId: string, transactionId: string) {
-    const paidTicket = await prisma.ticket.update({
-      where: { id: ticketId },
-      data: { isPaid: true, paidAt: new Date(), transactionId },
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
+    const paidTicket = await prisma.$transaction(async tx => {
+      await snapshotPurchaseAdmission(tx, ticketId);
+      return tx.ticket.update({
+        where: { id: ticketId },
+        data: { isPaid: true, paidAt: new Date(), transactionId },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+            },
           },
-        },
-        TicketItem: {
-          include: {
-            event: {
-              select: {
-                id: true,
-                title: true,
-                eventDate: true,
-                location: true,
-                user: {
-                  select: {
-                    phone: true,
+          TicketItem: {
+            include: {
+              event: {
+                select: {
+                  id: true,
+                  title: true,
+                  eventDate: true,
+                  location: true,
+                  user: {
+                    select: {
+                      phone: true,
+                    },
                   },
                 },
               },
             },
           },
         },
-      },
+      });
     });
 
     const eventsById = new Map(

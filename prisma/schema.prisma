@@ -133,6 +133,12 @@ model Event {
   log         Float?
   eventDate   DateTime
   endDate     DateTime?
+  admissionTimeZone String?
+  admissionExpiresAt DateTime?
+  admissionOpensAt DateTime?
+  admissionClosesAt DateTime?
+  admissionSessions AdmissionSession[]
+  admissionPolicyChanges AdmissionPolicyChange[]
   publicationStatus EventPublicationStatus @default(published)
   submittedCommissionValue Int?
   platformCommissionType EventCommissionType?
@@ -200,6 +206,8 @@ model EventTicketType {
   quantity   Int
   validUntil DateTime?
   tableDetails Json?
+  admissionSessionId String?
+  admissionSession AdmissionSession? @relation(fields: [admissionSessionId], references: [id], onDelete: Restrict)
 
   event   Event  @relation(fields: [eventId], references: [id])
   eventId String
@@ -322,8 +330,10 @@ model EventAttendance {
 
   createdAt DateTime @default(now())
 
+  admissionExpiresAt DateTime?
   pass AdmissionPass?
   @@unique([userId, eventId]) // evita duplicados
+  @@index([eventId])
 }
 
 enum TicketPurchaseChannel {
@@ -410,7 +420,11 @@ model TicketItem {
   eventId String
 
   eventTicketTypeId String?
+  admissionExpiresAt DateTime?
+  admissionSessionId String?
+  admissionSession AdmissionSession? @relation(fields: [admissionSessionId], references: [id], onDelete: Restrict)
   passes AdmissionPass[]
+  @@index([eventId])
 }
 
 enum PaymentMethod {
@@ -490,6 +504,31 @@ model EventAccessAssignment {
   @@index([userId, status])
 }
 
+model AdmissionSession {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name String
+  opensAt DateTime
+  closesAt DateTime
+  ticketTypes EventTicketType[]
+  ticketItems TicketItem[]
+
+  @@index([eventId])
+}
+
+model AdmissionPolicyChange {
+  id String @id @default(uuid())
+  eventId String
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  actorId String
+  reason String
+  details Json
+  createdAt DateTime @default(now())
+
+  @@index([eventId, createdAt])
+}
+
 model AdmissionPass {
   id           String           @id @default(uuid())
   token        String           @unique @default(uuid())
@@ -504,12 +543,14 @@ model AdmissionPass {
   attendance   EventAttendance? @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
   redeemedAt   DateTime?
   redeemedBy   String?
+  activeScanId String?
   redeemer     User?            @relation("PassRedeemer", fields: [redeemedBy], references: [id], onDelete: SetNull)
   createdAt    DateTime         @default(now())
   scans        AdmissionScan[]
 
   @@unique([ticketItemId, unitIndex])
   @@index([userId, eventId])
+  @@index([eventId, redeemedAt])
 }
 
 model AdmissionScan {
@@ -521,9 +562,15 @@ model AdmissionScan {
   passId    String?
   pass      AdmissionPass? @relation(fields: [passId], references: [id], onDelete: SetNull)
   result    String
+  receipt   Json?
+  reason    String?
+  originalScanId String? @unique
+  originalScan AdmissionScan? @relation("AdmissionReversal", fields: [originalScanId], references: [id], onDelete: Cascade)
+  reversal AdmissionScan? @relation("AdmissionReversal")
   createdAt DateTime @default(now())
 
   @@index([eventId, createdAt])
+  @@index([passId, result, createdAt])
 }
 
 model Notification {
