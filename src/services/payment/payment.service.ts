@@ -17,6 +17,8 @@ import {
   findExistingPreparation, PaymentPreparationConflict, preparationDigest, reusePreparation,
 } from "./payment-preparation.service";
 
+import { issueUnifiedQuote, processingCost, readUnifiedPricing, unifiedAmounts, validUnifiedQuote } from "./unified-pricing.service";
+
 class PayPhonePreparationRejected extends Error {}
 
 const billingSchema = z.object({
@@ -95,6 +97,7 @@ export async function quotePayment(items: PurchaseItem[]) {
     where: { id: { in: items.map(item => item.eventTicketTypeId) } },
     include: { event: true },
   });
+  const pricing = readUnifiedPricing(types[0]?.event.unifiedPricing ?? null);
   const lines = items.map(item => {
     const type = types.find(entry => entry.id === item.eventTicketTypeId);
     if (!type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" || type.event.eventDate <= new Date() ||
@@ -102,7 +105,11 @@ export async function quotePayment(items: PurchaseItem[]) {
         !Number.isFinite(type.price) || type.price < 0) {
       throw new Error("Una entrada no está disponible.");
     }
-    const { subtotal, tax } = calculateTicketLineAmounts(type.price, item.quantity, config.taxRate);
+    const unit = pricing?.units.find(entry => entry.id === type.id);
+    if (pricing && !unit) throw new Error("La entrada no tiene un precio publicado.");
+    const { subtotal, tax } = unit
+      ? { subtotal: (unit.total - unit.tax) * item.quantity, tax: unit.tax * item.quantity }
+      : calculateTicketLineAmounts(type.price, item.quantity, config.taxRate);
     return { name: type.name, quantity: item.quantity, amount: subtotal, tax };
   });
   const subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
@@ -113,7 +120,8 @@ export async function quotePayment(items: PurchaseItem[]) {
     subtotal,
     tax,
     total: subtotal + tax,
-    taxRate: config.taxRate,
+    taxRate: pricing?.taxRate ?? config.taxRate,
+    ...(pricing ? { unifiedPricing: true, quoteToken: issueUnifiedQuote(config.token, pricing, items[0].eventId, items, unifiedAmounts(pricing, items).buyerTotal) } : {}),
     currency: config.currency,
     smartPayReservationMinutes: SMARTPAY_RESERVATION_MINUTES,
     smartPayAvailable: pilotEmail !== null && config.currency === "USD" && subtotal + tax > 0 && Boolean(await prisma.smartPayConnection.findFirst({
@@ -127,7 +135,7 @@ export async function quotePayment(items: PurchaseItem[]) {
   };
 }
 
-export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown, idempotencyKey?: unknown, eventSocialShareCode?: unknown, method: PaymentMethod = "PAYPHONE") {
+export async function preparePayment(userId: string, items: PurchaseItem[], expectedTotal?: number, billingData?: unknown, termsAccepted?: unknown, promoterCode?: unknown, whatsappCheckoutToken?: unknown, whatsappVerificationCode?: unknown, idempotencyKey?: unknown, eventSocialShareCode?: unknown, method: PaymentMethod = "PAYPHONE", quoteToken?: unknown) {
   const payphone = method === "PAYPHONE" ? configuration() : undefined;
   const billingTaxRate = process.env.TICKET_TAX_RATE;
   const taxRate = payphone?.taxRate ?? Number(billingTaxRate);
@@ -172,11 +180,18 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
       promoter = locked[0] ?? null;
       if (!promoter || !["percent", "fixed"].includes(promoter.commissionType!) || !promoter.commissionValue) throw new Error("El código de promotor no está disponible para este evento.");
     }
+    await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${items[0].eventId} FOR SHARE`;
     const types = await tx.eventTicketType.findMany({
       where: { id: { in: items.map(item => item.eventTicketTypeId) } },
       include: { event: true },
     });
     if (types.length !== items.length) throw new Error("Una entrada no existe.");
+    const pricing = readUnifiedPricing(types[0].event.unifiedPricing);
+    const unified = pricing ? unifiedAmounts(pricing, items) : null;
+    if (pricing && unified && (currency !== pricing.currency || expectedTotal !== unified.buyerTotal ||
+      !validUnifiedQuote(quoteToken, configuration().token, pricing, items[0].eventId, items, unified.buyerTotal))) {
+      throw new PaymentPreparationConflict("PRICE_CHANGED", "Actualiza y confirma el precio antes de continuar.");
+    }
     let subtotal = 0;
     let tax = 0;
     let eligibleSubtotal = 0;
@@ -200,8 +215,13 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
         eligibleQuantity += item.quantity;
       }
     }
-    if (expectedTotal !== undefined && (!Number.isSafeInteger(expectedTotal) || expectedTotal !== subtotal + tax)) {
-      throw new Error("El precio cambió. Actualiza el resumen antes de continuar.");
+    if (unified) {
+      subtotal = unified.buyerTotal - unified.tax;
+      tax = unified.tax;
+      eligibleSubtotal = unified.minimum;
+    }
+    if (expectedTotal !== undefined && expectedTotal !== subtotal + tax) {
+      throw new PaymentPreparationConflict("PRICE_CHANGED", "El precio cambió. Actualiza el resumen antes de continuar.");
     }
     const event = types[0].event;
     const pilotEmail = smartPayPilotEmail();
@@ -221,18 +241,20 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     if (method === "SMARTPAY" && !smartPayConnection) {
       throw new PaymentPreparationConflict("SMARTPAY_UNAVAILABLE", "La transferencia bancaria no está disponible para este evento.");
     }
-    const platformCommission = smartPayConnection
+    const platformCommission = pricing ? { type: pricing.commissionType, value: pricing.commissionValue } : smartPayConnection
       ? percentageCommission(0)
       : event.platformCommissionType && event.platformCommissionValue !== null
         ? { type: event.platformCommissionType, value: event.platformCommissionValue }
         : percentageCommission(rates.commissionRate);
     const appliedRates = {
-      ...rates,
+      ...(pricing?.rates ?? rates),
       ...(smartPayConnection ? { processingRate: 0, processingTaxRate: 0 } : {}),
       commissionRate: platformCommission.type === "percent" ? platformCommission.value / 1_000_000 : 0,
-      commissionTaxRate: event.platformCommissionTaxRate === null ? rates.commissionTaxRate : Number(event.platformCommissionTaxRate),
+      commissionTaxRate: pricing?.rates.commissionTaxRate ?? (event.platformCommissionTaxRate === null ? rates.commissionTaxRate : Number(event.platformCommissionTaxRate)),
     };
-    const amounts = calculateSettlement(subtotal, tax, appliedRates, platformCommission, eligibleQuantity);
+    const amounts = unified
+      ? { ...unified, estimatedProcessingCents: processingCost(unified.buyerTotal, appliedRates) }
+      : calculateSettlement(subtotal, tax, appliedRates, platformCommission, eligibleQuantity);
     const organizerId = event.userId;
     const commissionCents = promoter ? calculatePromoterCommission(promoter.commissionType!, promoter.commissionValue!, eligibleSubtotal, eligibleQuantity) : 0;
     const purchaseChannel = await resolveTicketPurchaseChannel(tx, items[0].eventId, whatsappCheckoutToken);
@@ -254,7 +276,9 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
           eventId: item.eventId,
           eventTicketTypeId: item.eventTicketTypeId,
           quantity: item.quantity,
-          price: types.find(type => type.id === item.eventTicketTypeId)!.price,
+          price: pricing
+            ? pricing.units.find(unit => unit.id === item.eventTicketTypeId)!.minimum / 100
+            : types.find(type => type.id === item.eventTicketTypeId)!.price,
         })) },
         payment: { create: {
           id: paymentId, method, abandonAfter, checkoutKey, preparationFingerprint: fingerprint,
@@ -272,7 +296,8 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
           organizerId,
           eventId: items[0].eventId,
           currency,
-          ticketSubtotalCents: subtotal,
+          ticketSubtotalCents: unified?.minimum ?? subtotal,
+          ...(pricing && unified ? { organizerMinimumCents: unified.minimum, pricingVersion: pricing.version } : {}),
           ticketTaxCents: tax,
           buyerTotalCents: amounts.buyerTotal,
           ...appliedRates,
@@ -310,8 +335,8 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
   try {
     const response = await requestPayphone("Prepare", config.token, {
       amount: purchase.subtotal + purchase.tax,
-      amountWithTax: purchase.subtotal,
-      amountWithoutTax: 0,
+      amountWithTax: purchase.tax > 0 ? purchase.subtotal : 0,
+      amountWithoutTax: purchase.tax > 0 ? 0 : purchase.subtotal,
       tax: purchase.tax,
       currency: config.currency,
       clientTransactionId: paymentId,

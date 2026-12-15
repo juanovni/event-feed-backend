@@ -81,7 +81,7 @@ router.post("/prepare", authenticate, async (req, res) => {
   const method = z.enum(["PAYPHONE", "SMARTPAY"]).default("PAYPHONE").safeParse(req.body?.method);
   if (!method.success) return res.sendStatus(400);
   try {
-    return res.status(201).json(await preparePayment(String(req.user!.id), req.body.items, req.body.expectedTotal, req.body.billingData, req.body.termsAccepted, req.body.promoterCode, req.body.whatsappCheckoutToken, req.body.whatsappVerificationCode, req.get("Idempotency-Key"), req.body.eventSocialShareCode, method.data));
+    return res.status(201).json(await preparePayment(String(req.user!.id), req.body.items, req.body.expectedTotal, req.body.billingData, req.body.termsAccepted, req.body.promoterCode, req.body.whatsappCheckoutToken, req.body.whatsappVerificationCode, req.get("Idempotency-Key"), req.body.eventSocialShareCode, method.data, req.body.quoteToken));
   } catch (error) {
     if (error instanceof WhatsAppCheckoutVerificationRequired) {
       return res.status(409).json({ code: "WHATSAPP_VERIFICATION_REQUIRED", message: "Envía el mensaje de verificación en WhatsApp y vuelve a intentarlo." });

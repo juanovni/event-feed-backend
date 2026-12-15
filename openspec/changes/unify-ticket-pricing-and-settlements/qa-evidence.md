@@ -1,0 +1,15 @@
+# Evidencias de QA de PayPhone y SmartPay
+
+Las pruebas se ejecutaron en PostgreSQL y servicios locales aislados. Los compradores, organizadores, comercios, comprobantes y confirmaciones fueron ficticios.
+
+| Alcance | Resultado | Evidencia |
+|---|---|---|
+| P0 · Conciliación PayPhone | Un costo sin conciliar o una diferencia nueva bloquea revisión y desembolso con HTTP 409. Reenviar el reporte previo conserva el bloqueo. Tras resolver la diferencia, una revisión nueva permite un solo registro de pago. | [Prueba de API y PostgreSQL](https://github.com/juanovni/event-feed-frontend/blob/611e9616d4f9ffa5c224283ea412e9417926ea09/output/playwright/payment-audit/payphone-p0-qa.md) |
+| P0 · Reembolsos y contracargos | Se verificaron reembolsos parciales y totales, una recuperación parcial y ajustes antes y después del desembolso. Los reversos posteriores conservan el importe del corte pagado. | [Pruebas con movimientos ficticios](https://github.com/juanovni/event-feed-frontend/blob/611e9616d4f9ffa5c224283ea412e9417926ea09/output/playwright/payment-audit/payment-reversals-p0-qa.md) |
+| P1 · Precio único y neto mínimo | PayPhone y SmartPay recibieron $12,82 para la misma entrada. Chromium comprobó el precio público y el desglose en Mis ventas, incluida la cobertura de $0,01 de TheNextTicket en PayPhone. | [Paridad y liquidación](https://github.com/juanovni/event-feed-frontend/blob/611e9616d4f9ffa5c224283ea412e9417926ea09/output/playwright/payment-audit/precio-unico-p1-qa.md) |
+| P1 · Cortes y cobranza SmartPay | Se verificaron el cierre, el vencimiento de siete días, los abonos parciales, los reintentos y la clasificación por fecha de confirmación. | [Pruebas de API y calendario](https://github.com/juanovni/event-feed-frontend/blob/611e9616d4f9ffa5c224283ea412e9417926ea09/output/playwright/payment-audit/smartpay-cobranza-p1-qa.md) |
+| P1 · Cobranza SmartPay en navegador | El organizador reportó abonos y Administración verificó sus comprobantes. Los $0,20 y $0,38 dejaron el principal de $0,58 en Pagado y saldo cero. Una venta tardía apareció en un complementario de $0,58 Por pagar, con referencia propia. El principal conservó su venta original. | [Recorrido Chromium y capturas](https://github.com/juanovni/event-feed-frontend/blob/611e9616d4f9ffa5c224283ea412e9417926ea09/output/playwright/payment-audit/smartpay-cobranza-navegador-qa.md) |
+
+Las migraciones se comprobaron en QA y Prisma confirmó la correspondencia con el esquema esperado. TypeScript pasó en ambos repositorios. La copia de frontend usó tipografía de respaldo y algunas rutas auxiliares devolvieron 404. El flujo de cobranza y liquidación respondió correctamente. Las pruebas no movieron dinero real.
+
+La puesta en marcha requiere aplicar las migraciones en el entorno de destino y configurar `SMARTPAY_FEE_BANK`, `SMARTPAY_FEE_BANK_ACCOUNT` y `SMARTPAY_FEE_BANK_HOLDER` con la cuenta de cobranza de TheNextTicket. La factura electrónica se vincula con su clave después de emitirla mediante el sistema de facturación. Quedan pendientes la medición del piloto, la compensación de créditos entre cortes y la operación automatizada con proveedores para devoluciones.

@@ -4,10 +4,37 @@ import { createHash } from "crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 import { authenticate } from "../../middlewares/auth";
-import { calculateSettlement, listSettlements, recordProcessingFee, settlementRates, settlementAvailability } from "../../services/settlement/settlement.service";
+import { ProcessingReconciliationError, calculateSettlement, listSettlements, reconcilePayphoneBatch, recordProcessingFee, protectedPayout, settlementRates, settlementAvailability } from "../../services/settlement/settlement.service";
 import { calculateTicketLineAmounts } from "../../services/ticket/ticket-line-amounts";
 
+import { PaymentReversalError, recordReversal, reversalInput } from "../../services/payment/payment-reversal.service";
+
+import { activateUnifiedPricing, previewUnifiedPricing } from "../../services/payment/unified-pricing.service";
+
 const router = Router();
+
+router.get("/events/:eventId/unified-pricing", authenticate, async (req, res) => {
+  try { return res.json(await previewUnifiedPricing(String(req.params.eventId), String(req.user!.id))); }
+  catch (error) { return res.status(400).json({ message: error instanceof Error ? error.message : "Precio no disponible." }); }
+});
+
+const netMinimums = z.record(z.string().uuid(), z.number().int().min(1).max(2147483647)).default({});
+
+router.post("/events/:eventId/unified-pricing/preview", authenticate, async (req, res) => {
+  const minimums = netMinimums.safeParse(req.body?.minimums);
+  if (!minimums.success) return res.status(400).json({ message: "Revisa los netos mínimos por entrada." });
+  try { return res.json(await previewUnifiedPricing(String(req.params.eventId), String(req.user!.id), minimums.data)); }
+  catch (error) { return res.status(400).json({ message: error instanceof Error ? error.message : "Precio no disponible." }); }
+});
+
+router.post("/events/:eventId/unified-pricing", authenticate, async (req, res) => {
+  const version = z.string().regex(/^[a-f0-9]{64}$/).safeParse(req.body?.version);
+  const minimums = netMinimums.safeParse(req.body?.minimums);
+  if (!version.success || !minimums.success) return res.status(400).json({ message: "Confirma la estimación vigente." });
+  try { return res.json(await activateUnifiedPricing(String(req.params.eventId), String(req.user!.id), version.data, minimums.data)); }
+  catch (error) { return res.status(409).json({ message: error instanceof Error ? error.message : "No se pudo activar el precio." }); }
+});
+
 
 router.get("/payphone-estimate", authenticate, async (req, res) => {
   try {
@@ -98,15 +125,61 @@ router.put("/admin/events/:eventId/delay", async (req, res) => {
   return res.json({ ok: true });
 });
 
+router.get("/admin/payment-attempts/:attemptId/reversals", async (req, res, next) => {
+  try {
+    const attemptId = String(req.params.attemptId);
+    if (!await prisma.paymentAttempt.findUnique({ where: { id: attemptId }, select: { id: true } })) {
+      return res.status(404).json({ message: "Intento de pago no encontrado." });
+    }
+    return res.json(await prisma.paymentReversalMovement.findMany({
+      where: { attemptId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], omit: { inputHash: true },
+    }));
+  } catch (error) { next(error); }
+});
+
+router.post("/admin/payment-attempts/:attemptId/reversals", async (req, res, next) => {
+  const parsed = reversalInput.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Revisa los datos del reverso." });
+  try {
+    const { inputHash, ...movement } = await recordReversal(String(req.params.attemptId), String(req.user!.id), parsed.data);
+    return res.json(movement);
+  } catch (error) {
+    if (error instanceof PaymentReversalError) return res.status(409).json({ message: error.message });
+    next(error);
+  }
+});
+
 const disbursableTicket = {
   isPaid: true,
   OR: [{ payment: null }, { payment: { method: "PAYPHONE" } }],
 } satisfies Prisma.TicketWhereInput;
 
 async function settlementSnapshot(eventId: string, currency: string, db: Prisma.TransactionClient = prisma) {
-  const rows = await db.ticketSettlement.findMany({ where: { eventId, currency, ticket: disbursableTicket }, orderBy: { id: "asc" }, select: { id: true, ticketId: true, buyerTotalCents: true, commissionCents: true, commissionTaxCents: true, actualProcessingCents: true } });
-  const amountCents = rows.reduce((sum, row) => sum + row.buyerTotalCents - row.commissionCents - row.commissionTaxCents - (row.actualProcessingCents ?? 0), 0);
-  return { rows, amountCents, ready: rows.length > 0 && rows.every(row => row.actualProcessingCents !== null), hash: createHash("sha256").update(JSON.stringify(rows)).digest("hex") };
+  const sales = await db.ticketSettlement.findMany({ where: { eventId, currency, ticket: disbursableTicket }, orderBy: { id: "asc" }, select: { id: true, ticketId: true, buyerTotalCents: true, commissionCents: true, commissionTaxCents: true, actualProcessingCents: true, pendingProcessingCents: true, organizerMinimumCents: true, ticketTaxCents: true, ticket: { select: { payment: { select: { reversals: {
+    select: { id: true, organizerDeltaCents: true, organizerExposureCents: true, settlementPaymentId: true },
+    orderBy: { id: "asc" },
+  } } } } } } });
+  const pendingFees = sales.filter(row => row.actualProcessingCents === null || row.pendingProcessingCents !== null).length;
+  const rows = sales.map(({ pendingProcessingCents, organizerMinimumCents, ticketTaxCents, ticket, ...row }) => {
+    const terms = organizerMinimumCents === null ? row : { ...row, organizerMinimumCents, ticketTaxCents };
+    const adjustments = ticket.payment?.reversals.filter(movement => movement.settlementPaymentId === null) ?? [];
+    return adjustments.length ? { ...terms, adjustments } : terms;
+  });
+  const movements = sales.flatMap(sale => sale.ticket.payment?.reversals ?? []);
+  const afterPayment = movements.filter(movement => movement.settlementPaymentId !== null);
+  const beforePayment = movements.filter(movement => movement.settlementPaymentId === null);
+  const exposureCents = Math.max(0, beforePayment.reduce((sum, row) => sum + row.organizerExposureCents, 0));
+  const adjustmentCents = beforePayment.reduce((sum, row) => sum + row.organizerDeltaCents, 0);
+  const baseCents = sales.reduce((sum, row) => sum + protectedPayout(row.buyerTotalCents, row.commissionCents + row.commissionTaxCents, row.actualProcessingCents ?? 0, row.organizerMinimumCents, row.ticketTaxCents), 0);
+  const availableCents = baseCents - adjustmentCents - exposureCents;
+  return {
+    rows, amountCents: Math.max(0, availableCents), pendingFees,
+    ready: rows.length > 0 && pendingFees === 0,
+    exposureCents, adjustmentCents, deficitCents: Math.max(0, -availableCents),
+    afterPaymentAdjustmentCents: afterPayment.reduce((sum, row) => sum + row.organizerDeltaCents, 0),
+    afterPaymentExposureCents: Math.max(0, afterPayment.reduce((sum, row) => sum + row.organizerExposureCents, 0)),
+    hash: createHash("sha256").update(JSON.stringify(rows)).digest("hex"),
+  };
 }
 
 router.get("/admin/events/:eventId/settlements", async (req, res) => {
@@ -121,7 +194,7 @@ router.get("/admin/events/:eventId/settlements", async (req, res) => {
       prisma.organizerSettlementPayment.findUnique({ where: { eventId_currency: { eventId, currency } }, include: { review: { select: { snapshotHash: true } }, recordedBy: { select: { name: true, username: true } } } }),
     ]);
     const baseline = payment?.review.snapshotHash ?? reviews[0]?.snapshotHash;
-    return { currency, currentAmountCents: current.ready ? current.amountCents : null, pendingFees: current.rows.filter(row => row.actualProcessingCents === null).length, availability: settlementAvailability(event.endDate, event.settlementDelayDays), reviews, payment, changed: !!baseline && baseline !== current.hash, differenceCents: current.ready && (payment || reviews[0]) ? current.amountCents - (payment?.amountCents ?? reviews[0].amountCents) : null };
+    return { currency, currentAmountCents: current.ready ? current.amountCents : null, pendingFees: current.pendingFees, exposureCents: current.exposureCents, adjustmentCents: current.adjustmentCents, deficitCents: current.deficitCents, afterPaymentAdjustmentCents: current.afterPaymentAdjustmentCents, afterPaymentExposureCents: current.afterPaymentExposureCents, availability: settlementAvailability(event.endDate, event.settlementDelayDays), reviews, payment, changed: !!baseline && baseline !== current.hash, differenceCents: current.ready && (payment || reviews[0]) ? current.amountCents - (payment?.amountCents ?? reviews[0].amountCents) : null };
   }));
   return res.json(data);
 });
@@ -154,6 +227,7 @@ router.post("/admin/events/:eventId/settlements/:currency/payment", async (req, 
     const existing = await tx.organizerSettlementPayment.findUnique({ where: { eventId_currency: { eventId, currency } } });
     if (existing) return existing.id === data.id && existing.recordedById === actor && existing.reviewId === data.reviewId && existing.reference === data.reference && existing.paidAt.getTime() === new Date(data.paidAt).getTime() ? { ok: true } : { ok: false, message: "Ya existe un pago registrado para este evento y moneda." };
     const current = await settlementSnapshot(eventId, currency, tx);
+    if (current.pendingFees > 0) return { ok: false, message: "Hay costos de PayPhone pendientes de conciliar." };
     const review = await tx.organizerSettlementReview.findFirst({ where: { eventId, currency }, orderBy: { createdAt: "desc" } });
     if (!review || review.id !== data.reviewId || !current.ready || review.snapshotHash !== current.hash || review.amountCents <= 0) return { ok: false, message: "La revisión cambió o no tiene un importe pagable. Actualiza y revisa nuevamente." };
     await tx.organizerSettlementPayment.create({ data: { id: data.id, eventId, currency, reviewId: review.id, recordedById: actor, amountCents: review.amountCents, paidAt: new Date(data.paidAt), reference: data.reference } });
@@ -194,7 +268,6 @@ router.get("/admin/summary", async (_req, res) => {
         };
         summary.set(key, group);
       }
-      const subtotal = row.buyerTotalCents - row.commissionCents - row.commissionTaxCents;
       group.ticketsSold += row.ticket.itemsInOrder;
       group.salesCents += row.buyerTotalCents;
       if (row.ticket.payment?.method === "SMARTPAY") {
@@ -202,12 +275,12 @@ router.get("/admin/summary", async (_req, res) => {
         continue;
       }
       group.commissionCents += row.commissionCents;
-      group.estimatedPayoutCents += subtotal - (row.actualProcessingCents ?? row.estimatedProcessingCents);
-      if (row.actualProcessingCents === null) {
+      group.estimatedPayoutCents += protectedPayout(row.buyerTotalCents, row.commissionCents + row.commissionTaxCents, row.actualProcessingCents ?? row.estimatedProcessingCents, row.organizerMinimumCents, row.ticketTaxCents);
+      if (row.actualProcessingCents === null || row.pendingProcessingCents !== null) {
         group.pendingFees++;
         group.reconciledPayoutCents = null;
       } else if (group.reconciledPayoutCents !== null) {
-        group.reconciledPayoutCents += subtotal - row.actualProcessingCents;
+        group.reconciledPayoutCents += protectedPayout(row.buyerTotalCents, row.commissionCents + row.commissionTaxCents, row.actualProcessingCents, row.organizerMinimumCents, row.ticketTaxCents);
       }
     }
     return res.json({ organizers: [...summary.values()], legacyCount });
@@ -222,20 +295,26 @@ router.get("/admin/sales", async (_req, res) => {
     where: { ticket: disbursableTicket },
     orderBy: { createdAt: "desc" },
     take: 100,
+    include: { ticket: { select: { payment: { select: { id: true } } } } },
   });
   const events = await prisma.event.findMany({
     where: { id: { in: [...new Set(rows.map(row => row.eventId))] } },
     select: { id: true, title: true, user: { select: { name: true, username: true } } },
   });
   return res.json(rows.map(row => ({
-    id: row.id, eventId: row.eventId,
+    id: row.id, eventId: row.eventId, paymentAttemptId: row.ticket.payment?.id ?? null,
     eventTitle: events.find(event => event.id === row.eventId)?.title ?? row.eventId,
     organizer: events.find(event => event.id === row.eventId)?.user?.username ?? row.organizerId,
     buyerTotalCents: row.buyerTotalCents,
     commissionCents: row.commissionCents,
     commissionTaxCents: row.commissionTaxCents,
     estimatedProcessingCents: row.estimatedProcessingCents,
+    processingRate: Number(row.processingRate),
+    processingTaxRate: Number(row.processingTaxRate),
+    processingReportReference: row.processingReportReference,
+    processingAdjustmentReason: row.processingAdjustmentReason,
     actualProcessingCents: row.actualProcessingCents,
+    processingDifferencePending: row.pendingProcessingCents !== null,
     currency: row.currency,
   })));
 });
@@ -267,17 +346,48 @@ router.get("/events/:eventId/status", authenticate, async (req, res) => {
   })));
 });
 
-router.patch("/:id/processing-fee", authenticate, async (req, res) => {
-  try {
-    const actorId = String(req.user!.id);
-    const actor = await prisma.user.findUnique({ where: { id: actorId }, select: { role: true } });
-    if (actor?.role !== "admin") return res.status(403).json({ message: "No autorizado." });
-    const result = await recordProcessingFee(actorId, String(req.params.id), req.body.actualProcessingCents);
-    return res.json(result);
-  } catch (error) {
-    console.error("Error conciliando costo:", error);
-    return res.status(400).json({ message: "No se pudo registrar el costo." });
+const feeCents = z.number().int().min(0).max(2147483647);
+const reportReference = z.string().trim().min(1).max(120);
+
+router.post("/admin/events/:eventId/settlements/:currency/payphone-reconciliation", async (req, res) => {
+  const currency = String(req.params.currency);
+  const parsed = z.object({
+    reference: reportReference,
+    entries: z.array(z.object({ transactionId: z.string().trim().min(1).max(120), actualProcessingCents: feeCents })).min(1).max(500),
+  }).safeParse(req.body);
+  if (!parsed.success || !/^[A-Z]{3}$/.test(currency) ||
+    new Set(parsed.data.entries.map(entry => entry.transactionId)).size !== parsed.data.entries.length) {
+    return res.status(400).json({ message: "Revisa la moneda, la referencia y los costos. Cada transacción debe aparecer una sola vez." });
   }
+  try {
+    const { reference, entries } = parsed.data;
+    return res.json(await reconcilePayphoneBatch(String(req.user!.id), String(req.params.eventId), currency, reference, entries));
+  } catch (error) {
+    if (error instanceof ProcessingReconciliationError) return res.status(409).json({ message: error.message });
+    console.error("No se pudo conciliar el reporte.", error);
+    return res.status(500).json({ message: "No se pudo conciliar el reporte." });
+  }
+});
+
+router.patch("/admin/sales/:id/processing-fee", async (req, res) => {
+  const parsed = z.object({
+    actualProcessingCents: feeCents, expectedProcessingCents: feeCents, reference: reportReference,
+    reason: z.string().trim().min(1).max(500),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Revisa los importes, la referencia y el motivo del ajuste." });
+  const { actualProcessingCents, expectedProcessingCents, reference, reason } = parsed.data;
+  try {
+    return res.json(await recordProcessingFee(String(req.user!.id), String(req.params.id), actualProcessingCents, expectedProcessingCents, reference, reason));
+  } catch (error) {
+    if (error instanceof ProcessingReconciliationError) return res.status(409).json({ message: error.message });
+    console.error("No se pudo registrar el ajuste.", error);
+    return res.status(500).json({ message: "No se pudo registrar el ajuste." });
+  }
+});
+
+// Preserve an explicit upgrade response for older admin clients.
+router.patch("/:id/processing-fee", authenticate, (_req, res) => {
+  return res.status(410).json({ message: "Actualiza la página para usar la conciliación por lote." });
 });
 
 export default router;

@@ -94,7 +94,7 @@ export async function listPasses(userId: string, accessId: string) {
   })));
   if (data.length) await prisma.admissionPass.createMany({ data, skipDuplicates: true });
   const passes = await prisma.admissionPass.findMany({
-    where: { userId, ticketItemId: { in: ticket.TicketItem.map(item => item.id) } },
+    where: { userId, refundedAt: null, ticketItemId: { in: ticket.TicketItem.map(item => item.id) } },
     select: { id: true, token: true, redeemedAt: true, unitIndex: true, ticketItemId: true },
     orderBy: [{ ticketItemId: "asc" }, { unitIndex: "asc" }],
   });
@@ -167,7 +167,7 @@ export async function redeemPass(actorId: string, eventId: string, token: string
         })
         : null;
       const scan = { id: attemptId ?? randomUUID(), eventId, actorId };
-      if (!pass || pass.eventId !== eventId || (pass.ticketItem && !pass.ticketItem.ticket.isPaid)) {
+      if (!pass || pass.refundedAt || pass.eventId !== eventId || (pass.ticketItem && !pass.ticketItem.ticket.isPaid)) {
         await tx.admissionScan.create({ data: { ...scan, result: "invalid" } });
         return { status: "invalid" };
       }
@@ -189,7 +189,7 @@ export async function redeemPass(actorId: string, eventId: string, token: string
         return receipt;
       }
       const changed = await tx.admissionPass.updateMany({
-        where: { id: pass.id, redeemedAt: null },
+        where: { id: pass.id, redeemedAt: null, refundedAt: null },
         data: { redeemedAt: now, redeemedBy: actorId, activeScanId: scan.id },
       });
       const current = await tx.admissionPass.findUnique({ where: { id: pass.id }, select: { redeemedAt: true } });
