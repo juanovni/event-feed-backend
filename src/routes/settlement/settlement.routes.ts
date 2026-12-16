@@ -1,10 +1,10 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { createHash } from "crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 import { authenticate } from "../../middlewares/auth";
-import { ProcessingReconciliationError, calculateSettlement, listSettlements, reconcilePayphoneBatch, recordProcessingFee, protectedPayout, settlementRates, settlementAvailability } from "../../services/settlement/settlement.service";
+import { ProcessingReconciliationError, calculateSettlement, listSettlements, previewPayphoneBatch, reconcilePayphoneBatch, recordProcessingFee, protectedPayout, settlementRates, settlementAvailability } from "../../services/settlement/settlement.service";
 import { calculateTicketLineAmounts } from "../../services/ticket/ticket-line-amounts";
 
 import { PaymentReversalError, recordReversal, reversalInput } from "../../services/payment/payment-reversal.service";
@@ -349,25 +349,34 @@ router.get("/events/:eventId/status", authenticate, async (req, res) => {
 const feeCents = z.number().int().min(0).max(2147483647);
 const reportReference = z.string().trim().min(1).max(120);
 
-router.post("/admin/events/:eventId/settlements/:currency/payphone-reconciliation", async (req, res) => {
+const payphoneBatchInput = z.object({
+  reference: reportReference,
+  entries: z.array(z.object({ transactionId: z.string().trim().min(1).max(120), actualProcessingCents: feeCents })).min(1).max(500),
+  previewToken: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+});
+
+const handlePayphoneBatch = (previewOnly: boolean) => async (req: Request, res: Response) => {
   const currency = String(req.params.currency);
-  const parsed = z.object({
-    reference: reportReference,
-    entries: z.array(z.object({ transactionId: z.string().trim().min(1).max(120), actualProcessingCents: feeCents })).min(1).max(500),
-  }).safeParse(req.body);
+  const parsed = payphoneBatchInput.safeParse(req.body);
   if (!parsed.success || !/^[A-Z]{3}$/.test(currency) ||
     new Set(parsed.data.entries.map(entry => entry.transactionId)).size !== parsed.data.entries.length) {
     return res.status(400).json({ message: "Revisa la moneda, la referencia y los costos. Cada transacción debe aparecer una sola vez." });
   }
   try {
-    const { reference, entries } = parsed.data;
-    return res.json(await reconcilePayphoneBatch(String(req.user!.id), String(req.params.eventId), currency, reference, entries));
+    const { reference, entries, previewToken } = parsed.data;
+    const eventId = String(req.params.eventId);
+    if (previewOnly) return res.json(await previewPayphoneBatch(eventId, currency, reference, entries));
+    return res.json(await reconcilePayphoneBatch(String(req.user!.id), eventId, currency, reference, entries, previewToken));
   } catch (error) {
     if (error instanceof ProcessingReconciliationError) return res.status(409).json({ message: error.message });
     console.error("No se pudo conciliar el reporte.", error);
     return res.status(500).json({ message: "No se pudo conciliar el reporte." });
   }
-});
+};
+
+const payphoneBatchPath = "/admin/events/:eventId/settlements/:currency/payphone-reconciliation";
+router.post(payphoneBatchPath + "/preview", handlePayphoneBatch(true));
+router.post(payphoneBatchPath, handlePayphoneBatch(false));
 
 router.patch("/admin/sales/:id/processing-fee", async (req, res) => {
   const parsed = z.object({

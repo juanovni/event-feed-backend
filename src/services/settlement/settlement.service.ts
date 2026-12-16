@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 
@@ -211,33 +212,60 @@ async function lockProcessingFees(tx: Prisma.TransactionClient, eventId: string,
   }
 }
 
+type ProcessingEntry = { transactionId: string; actualProcessingCents: number };
+
+async function classifyPayphoneBatch(db: Prisma.TransactionClient, eventId: string, currency: string,
+  reference: string, entries: ProcessingEntry[], detailed: boolean) {
+  const rows = await db.ticketSettlement.findMany({
+    where: { eventId, currency, ticket: { isPaid: true, payment: { method: "PAYPHONE", status: "approved", providerId: { in: entries.map(entry => entry.transactionId) } } } },
+    select: { id: true, estimatedProcessingCents: true, actualProcessingCents: true, pendingProcessingCents: true, pendingProcessingReference: true, ticket: { select: { payment: { select: { providerId: true } } } } },
+  });
+  const byReference = new Map(rows.map(row => [row.ticket.payment?.providerId, row]));
+  const unmatched = detailed ? entries.filter(entry => !byReference.has(entry.transactionId)).map(entry => entry.transactionId) : [];
+  const outside = new Set(unmatched.length ? (await db.paymentAttempt.findMany({
+    where: { method: "PAYPHONE", status: "approved", providerId: { in: unmatched },
+      ticket: { isPaid: true, settlement: { OR: [{ eventId: { not: eventId } }, { currency: { not: currency } }] } } },
+    select: { providerId: true },
+  })).map(payment => payment.providerId) : []);
+  const matched: string[] = [];
+  const differences: Prisma.Sql[] = [];
+  const results = entries.map(entry => {
+    const row = byReference.get(entry.transactionId);
+    if (!row) return { ...entry, status: outside.has(entry.transactionId) ? "out_of_scope" as const : "not_found" as const };
+    const current = row.actualProcessingCents ?? row.estimatedProcessingCents;
+    if (entry.actualProcessingCents !== current) {
+      differences.push(Prisma.sql`(${row.id}::text, ${entry.actualProcessingCents}::integer)`);
+      return { ...entry, status: "difference" as const, settlementId: row.id, expectedProcessingCents: current, reportReference: reference };
+    }
+    if (row.pendingProcessingCents !== null) {
+      return { ...entry, status: "difference" as const, settlementId: row.id, expectedProcessingCents: current,
+        actualProcessingCents: row.pendingProcessingCents, reportReference: row.pendingProcessingReference ?? reference };
+    }
+    if (row.actualProcessingCents !== null) return { ...entry, status: "already_reconciled" as const };
+    matched.push(row.id);
+    return { ...entry, status: "reconciled" as const };
+  });
+  // Include the reviewed inputs and underlying state, even when a concurrent
+  // update leaves the visible classification unchanged.
+  const state = rows.sort((a, b) => a.id.localeCompare(b.id));
+  const previewToken = createHash("sha256").update(JSON.stringify([eventId, currency, reference, entries, results, state])).digest("hex");
+  return { results, previewToken, matched, differences };
+}
+
+export async function previewPayphoneBatch(eventId: string, currency: string, reference: string, entries: ProcessingEntry[]) {
+  const { results, previewToken } = await classifyPayphoneBatch(prisma, eventId, currency, reference, entries, true);
+  return { results, previewToken };
+}
+
 export async function reconcilePayphoneBatch(actorId: string, eventId: string, currency: string, reference: string,
-  entries: { transactionId: string; actualProcessingCents: number }[]) {
+  entries: ProcessingEntry[], reviewedToken?: string) {
   return prisma.$transaction(async tx => {
     await lockProcessingFees(tx, eventId, currency);
-    const rows = await tx.ticketSettlement.findMany({
-      where: { eventId, currency, ticket: { isPaid: true, payment: { method: "PAYPHONE", status: "approved", providerId: { in: entries.map(entry => entry.transactionId) } } } },
-      select: { id: true, estimatedProcessingCents: true, actualProcessingCents: true, pendingProcessingCents: true, pendingProcessingReference: true, ticket: { select: { payment: { select: { providerId: true } } } } },
-    });
-    const byReference = new Map(rows.map(row => [row.ticket.payment?.providerId, row]));
-    const matched: string[] = [];
-    const differences: Prisma.Sql[] = [];
-    const results = entries.map(entry => {
-      const row = byReference.get(entry.transactionId);
-      if (!row) return { ...entry, status: "not_found" as const };
-      const current = row.actualProcessingCents ?? row.estimatedProcessingCents;
-      if (entry.actualProcessingCents !== current) {
-        differences.push(Prisma.sql`(${row.id}::text, ${entry.actualProcessingCents}::integer)`);
-        return { ...entry, status: "difference" as const, settlementId: row.id, expectedProcessingCents: current, reportReference: reference };
-      }
-      if (row.pendingProcessingCents !== null) {
-        return { ...entry, status: "difference" as const, settlementId: row.id, expectedProcessingCents: current,
-          actualProcessingCents: row.pendingProcessingCents, reportReference: row.pendingProcessingReference ?? reference };
-      }
-      if (row.actualProcessingCents !== null) return { ...entry, status: "already_reconciled" as const };
-      matched.push(row.id);
-      return { ...entry, status: "reconciled" as const };
-    });
+    const { results, previewToken, matched, differences } =
+      await classifyPayphoneBatch(tx, eventId, currency, reference, entries, reviewedToken !== undefined);
+    if (reviewedToken !== undefined && reviewedToken !== previewToken) {
+      throw new ProcessingReconciliationError("El lote cambió desde la vista previa. Genera una nueva antes de conciliar.");
+    }
     if (differences.length) {
       await tx.$executeRaw`
         UPDATE "TicketSettlement" AS sale

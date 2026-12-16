@@ -7,7 +7,7 @@ El checkout cobra el precio publicado más el IVA de la entrada cuando correspon
 - **P0.** Conciliar PayPhone por lote antes de desembolsar. Registrar reembolsos totales o parciales, contracargos, devoluciones de fondos recuperados y ajustes antes y después del desembolso.
 - **P1.** Configurar un neto mínimo por tipo de entrada para ventas válidas que se mantienen vigentes. El mínimo se mide después de comisión, procesamiento e IVA aplicable, incluida la reserva del IVA propio de la entrada, y antes de promotores y gastos propios del evento. Publicar un precio final común respaldado por una cotización de servidor.
 - Usar el costo previsto de PayPhone para fijar ese precio. El organizador conserva el ahorro de procesamiento de SmartPay.
-- Conciliar por lote los costos reales de PayPhone antes del desembolso. TheNextTicket cubre cualquier diferencia de procesamiento que reduzca el neto por debajo del mínimo acordado.
+- Conciliar por lote los costos reales de PayPhone antes del desembolso. Admitir la carga del Excel del Reporte global y mostrar una vista previa antes de aplicar el lote. TheNextTicket cubre cualquier diferencia de procesamiento que reduzca el neto por debajo del mínimo acordado.
 - Generar la comisión de las ventas SmartPay confirmadas como saldo a favor de TheNextTicket y enviar un corte por evento, organizador y moneda al cierre, con pago por transferencia bancaria a TheNextTicket en siete días calendario. Agrupar las confirmaciones tardías en cortes complementarios semanales del mismo evento.
 - Mostrar al organizador el detalle de ventas, cargos y neto por medio de pago. En Administración, mostrar por evento, organizador y moneda los desembolsos y la comisión neta de TheNextTicket con su desglose de cobros y ajustes.
 

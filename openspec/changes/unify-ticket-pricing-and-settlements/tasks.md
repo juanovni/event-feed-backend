@@ -4,6 +4,8 @@
 - [ ] 1.2 Registrar excepciones con evidencia y bloquear el desembolso hasta conciliar el corte. Distinguir retiro de PayPhone, pago al organizador y conciliación.
 - [ ] 1.3 Verificar lote repetido, bloqueo y ejemplo de $11,21 con costos reales de $0,64, $0,65 y $0,66.
 
+- [x] 1.4 Cargar el Reporte global en XLSX, mostrar una vista previa de solo lectura y verificar la aplicación y los reintentos en Chromium y PostgreSQL de QA.
+
 ## 2. P0 — Reembolsos y contracargos
 
 - [ ] 2.1 Confirmar por contrato las responsabilidades, las reglas de reintegro de cargos y los débitos y créditos del proveedor.

@@ -65,3 +65,24 @@ El sistema SHALL conciliar por lote las coincidencias con el reporte de PayPhone
 
 - **WHEN** falta el costo conciliado de una venta o existe una diferencia por resolver en el corte
 - **THEN** el desembolso queda pendiente y la vista administrativa identifica la causa
+
+### Requirement: Importar y revisar el Excel del Reporte global
+
+El sistema SHALL permitir a Administración seleccionar el Excel del Reporte global de PayPhone y generar una vista previa de solo lectura por evento y moneda. SHALL mostrar coincidencias, diferencias, ventas fuera del alcance, compras sin coincidencia y ventas ya conciliadas. SHALL comprobar que la vista previa sigue vigente antes de aplicar el lote.
+
+#### Scenario: Reporte global con movimientos de varios tipos
+
+- **WHEN** Administración carga un Reporte global con ingresos e-commerce aprobados y otros movimientos
+- **THEN** la vista previa usa el ID y la Tarifa Total con IVA de cada ingreso elegible y muestra las filas omitidas
+- **AND** identifica las ventas de otro evento o moneda sin modificar sus liquidaciones
+
+#### Scenario: Los costos cambian después de la vista previa
+
+- **WHEN** el estado o el costo de una venta cambia antes de aplicar la vista previa
+- **THEN** el sistema rechaza la aplicación y solicita generar una nueva vista previa
+
+#### Scenario: Aplicar un lote revisado
+
+- **WHEN** Administración aplica un lote cuya vista previa sigue vigente
+- **THEN** el sistema concilia las coincidencias y deja las diferencias pendientes de revisión con motivo
+- **AND** el desembolso queda sujeto a la conciliación y revisión del corte
