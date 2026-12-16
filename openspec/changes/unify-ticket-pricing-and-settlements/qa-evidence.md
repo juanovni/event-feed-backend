@@ -77,3 +77,16 @@ En Chromium, con la API y PostgreSQL de QA aislados, se aplicó un lote ficticio
 | Liquidación calculada | $2,73 | $2,73 |
 
 El resumen se actualizó al aplicar el lote. Los importes se mantuvieron porque el costo confirmado coincidió con el estimado y una segunda venta ficticia siguió pendiente. No se registró un desembolso ni se movió dinero real. Se eliminó la base efímera y se conservaron solo los resultados agregados en esta evidencia.
+
+## Administración · Bloqueo de liquidación y registro de desembolso
+
+En Chromium, con frontend, API y PostgreSQL aislados, se probó un evento ficticio con dos ventas PayPhone y el plazo de revisión cumplido.
+
+| Estado de conciliación | Resultado |
+|---|---|
+| Dos costos pendientes | El diálogo deshabilitó **Revisar liquidación** y la API rechazó el intento de revisión con HTTP 409. |
+| Un costo pendiente | Tras conciliar la primera venta, la revisión siguió deshabilitada y la API volvió a responder HTTP 409. |
+| Cero costos pendientes | Tras conciliar la segunda venta, el diálogo habilitó la revisión por **$1,82**. Se guardó la revisión y se habilitó el registro del pago. |
+| Desembolso registrado | Se guardó un registro de **$1,82** con referencia ficticia. Se verificaron el importe y la referencia mediante la API y tras recargar el diálogo. |
+
+El flujo registró un desembolso administrativo en la base efímera. No inició una transferencia ni movió dinero real. Se eliminó el entorno aislado al terminar y se conservaron solo los resultados agregados.
