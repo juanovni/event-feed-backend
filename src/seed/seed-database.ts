@@ -43,6 +43,17 @@ async function main() {
       where: { email: seedOrganizerEmail },
       select: { id: true },
     });
+    await tx.smartPayConnection.create({
+      data: {
+        organizerId: organizer.id,
+        emailAlias: "bg-2b74821fc4875101ce546e84@smartpay.thenextticket.com",
+        bankAccount: "0000000000",
+        beneficiaryName: "Tienda Demo TheNextTicket",
+        accountType: "AHORROS",
+        status: "PENDING",
+      },
+    });
+
     const categoriesByName = new Map(
       (await tx.category.findMany()).map(category => [category.name, category.id]),
     );

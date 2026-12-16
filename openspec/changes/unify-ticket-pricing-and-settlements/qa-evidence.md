@@ -104,3 +104,11 @@ Se ejecutó el seeder dos veces en PostgreSQL aislado. Los cuatro eventos histó
 Ninguno de esos eventos apareció en **Explorar**, en **Plazos por evento** ni en el selector de **Conciliación por lote**. Un evento de control sin la marca de archivo sí apareció en el feed y en Liquidaciones. **Ventas pagadas recientes** y los indicadores quedaron vacíos en esta base, que no contenía ventas. La base efímera se eliminó al terminar. Se conservaron como evidencia únicamente los resultados agregados.
 
 La migración de archivo histórico deja los eventos existentes sin marcar por defecto. El seeder asigna la marca a cada evento histórico que crea. En la base local habitual se marcaron únicamente los cuatro registros que coincidían con la definición del seed, sin recrearlos.
+
+## SmartPay · Conexión ficticia con alias fijo para la tienda demo
+
+En PostgreSQL aislado se ejecutó el seeder en modos de desarrollo y prueba. En cada ejecución se recrearon la tienda demo y una única conexión de Banco Guayaquil de tipo Ahorros, con el mismo alias fijo y estado **Pendiente de verificación**. Cambiaron los IDs internos de la tienda y la conexión, mientras el alias se mantuvo. Se comprobó que el seeder se omite con `NODE_ENV=production`.
+
+En Chromium, la tienda demo mostró **Pendiente de verificación** en SmartPay. **Continuar configuración** abrió el alias de reenvío esperado y la cuenta ficticia enmascarada. En el paso de verificación, el panel indicó **Sin aviso bancario** y mantuvo deshabilitada la activación. La prueba del navegador no realizó escrituras ni transferencias. Las rutas auxiliares de control de acceso y promotores no estaban montadas en la API aislada y devolvieron 404. SmartPay respondió correctamente.
+
+El seeder solo guarda la vinculación en la base del entorno donde se ejecuta. Las reglas externas de Cloudflare y Gmail quedan bajo su configuración existente y el Worker conserva su propio destino de backend. El reenvío real de Cloudflare y Gmail quedó sin verificar. La base efímera se eliminó al terminar y los datos bancarios personales quedaron fuera del código y la evidencia.
