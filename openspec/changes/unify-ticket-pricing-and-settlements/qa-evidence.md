@@ -118,3 +118,17 @@ El seeder solo guarda la vinculación en la base del entorno donde se ejecuta. L
 Se ejecutó el seeder únicamente contra PostgreSQL local. En Chromium, la tienda demo mostró una sola conexión ficticia de Banco Guayaquil en SmartPay, con el alias fijo esperado, estado **Pendiente de verificación** y el indicador **Sin aviso bancario**. El botón de activación permaneció deshabilitado y el navegador no hizo solicitudes de escritura durante la comprobación.
 
 No se modificaron producción, Cloudflare ni Gmail. El reenvío real de correo quedó sin verificar y no se movió dinero real. Esta evidencia contiene únicamente el resultado de la prueba y omite los datos bancarios.
+
+### Alta puntual y conservación de la conexión SmartPay
+
+Se probó `scripts/provision-smartpay-demo.cjs` contra PostgreSQL efímero de QA. Se crearon los usuarios ficticios en esa base para la prueba. El seeder no intervino.
+
+| Caso | Resultado |
+|---|---|
+| Simulación sin conexión previa | Indicó que se crearía una conexión pendiente y la base permaneció sin conexiones. |
+| Alta explícita | Creó una única conexión **Pendiente de verificación** para la tienda demo con el alias fijo. |
+| Reintento con datos coincidentes | Conservó el mismo registro y su estado. Se verificó tanto una conexión pendiente como una activa preparada para el caso de prueba. |
+| Conflictos | Rechazó el alias asociado a otra cuenta o titular, la cuenta asociada a otro alias y el alta cuando la tienda ya tenía otra conexión activa. |
+| Datos bancarios y movimientos | Se usaron datos sintéticos. La salida comprobada omitió el número de cuenta y el titular. La base quedó sin movimientos bancarios. |
+
+La base efímera se eliminó al terminar. La prueba no consultó ni escribió en producción y no cambió Cloudflare o Gmail. El destino del Worker y la disponibilidad del alias en producción siguen sin verificar.
