@@ -419,7 +419,7 @@ router.get("/admin/sales", async (_req, res) => {
     where: { ticket: disbursableTicket },
     orderBy: { createdAt: "desc" },
     take: 100,
-    include: { ticket: { select: { payment: { select: { id: true } } } } },
+    include: { ticket: { select: { payment: { select: { id: true, method: true, providerId: true } } } } },
   });
   const events = await prisma.event.findMany({
     where: { id: { in: [...new Set(rows.map(row => row.eventId))] } },
@@ -427,6 +427,7 @@ router.get("/admin/sales", async (_req, res) => {
   });
   return res.json(rows.map(row => ({
     id: row.id, eventId: row.eventId, paymentAttemptId: row.ticket.payment?.id ?? null,
+    payphoneTransactionId: row.ticket.payment?.method === "PAYPHONE" ? row.ticket.payment.providerId : null,
     eventTitle: events.find(event => event.id === row.eventId)?.title ?? row.eventId,
     organizer: events.find(event => event.id === row.eventId)?.user?.username ?? row.organizerId,
     buyerTotalCents: row.buyerTotalCents,

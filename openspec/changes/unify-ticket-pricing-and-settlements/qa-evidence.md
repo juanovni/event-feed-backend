@@ -57,3 +57,11 @@ Chromium verificó la tabla y el resumen a 1440 px y 390 px contra la API de QA 
 | Resumen por organizador | Las etiquetas del detalle usaron el color atenuado y los valores conservaron su contraste. Liquidación calculada se mostró en blanco a 18 px en escritorio y 16 px en móvil. El importe conservó el color neón. |
 
 La base efímera se eliminó al terminar. Se registraron únicamente los resultados agregados. Las capturas quedaron en local y los registros del seed se eliminaron con la base. No se movió dinero real.
+
+## Administración · Copiar ID de PayPhone y encontrar la venta
+
+En Chromium, contra la API y PostgreSQL de QA aislado, se buscó una venta pendiente por el ID de transacción de PayPhone. La tabla de Ventas pagadas recientes mostró ese ID junto al UUID del intento de pago. El portapapeles recibió únicamente el identificador del proveedor al pulsar **Copiar ID**.
+
+El ID copiado se pegó en **Pegar transacciones**, junto con el costo total con IVA del reporte. La vista previa devolvió una **Coincidencia** por $0,06 dentro del evento seleccionado. Una consulta posterior a la API confirmó que el costo seguía pendiente de conciliación. La prueba terminó antes de aplicar el lote y no movió dinero real.
+
+Se eliminó la base efímera de QA. Este registro conserva el resultado agregado de la prueba. Los identificadores, archivos de siembra y capturas con datos ficticios quedaron fuera del commit.
