@@ -43,3 +43,17 @@ Se verificó el panel en Chromium a 1440 px y 390 px, con la API real sobre Post
 | Distribución del panel | La conciliación y el resumen se mostraron en dos columnas en escritorio y se apilaron en móvil, sin desplazamiento horizontal de la página. |
 
 La base efímera se eliminó al terminar. La prueba no aplicó el lote ni movió dinero real. Esta evidencia conserva los resultados agregados y excluye los archivos, registros y capturas con datos del seed.
+
+## Administración · Ventas pagadas recientes y estilos del resumen
+
+Chromium verificó la tabla y el resumen a 1440 px y 390 px contra la API de QA y PostgreSQL aislado. Se usaron 12 ventas ficticias.
+
+| Prueba | Resultado en escritorio y móvil |
+|---|---|
+| Paginación | La primera página mostró 10 ventas y la segunda, 2. Se comprobó el avance, el retroceso y la desactivación de los controles en los extremos. |
+| Búsqueda | Buscar el nombre del evento sin tilde devolvió 10 coincidencias y regresó a la primera página. Buscar el UUID completo devolvió una sola venta. La búsqueda sin coincidencias mostró el estado vacío y al limpiar se recuperó el listado. |
+| Conciliación | La tabla mostró las etiquetas Pendiente, Conciliado y Diferencia pendiente, según el estado de cada venta. |
+| Distribución | Se comprobaron los seis encabezados. En móvil la tabla tuvo desplazamiento horizontal propio y el ancho de la página permaneció en 390 px. |
+| Resumen por organizador | Las etiquetas del detalle usaron el color atenuado y los valores conservaron su contraste. Liquidación calculada se mostró en blanco a 18 px en escritorio y 16 px en móvil. El importe conservó el color neón. |
+
+La base efímera se eliminó al terminar. Se registraron únicamente los resultados agregados. Las capturas quedaron en local y los registros del seed se eliminaron con la base. No se movió dinero real.
