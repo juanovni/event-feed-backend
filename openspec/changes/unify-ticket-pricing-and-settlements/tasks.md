@@ -34,5 +34,6 @@
 - [x] 5.3 Verificar el arrastre de XLSX, el pegado de CSV y los importes del resumen por organizador en escritorio y móvil, hasta la vista previa.
 - [x] 5.4 Verificar en escritorio y móvil la búsqueda, la paginación y los estados de Ventas pagadas recientes, junto con el estilo del resumen por organizador.
 - [x] 5.5 Verificar en Chromium el ID de PayPhone junto al intento de pago, la copia al portapapeles y la coincidencia al pegarlo con el costo del reporte.
+- [x] 5.6 Aplicar un lote PayPhone desde la vista previa en QA y comprobar el costo confirmado, la referencia persistida y la actualización del resumen por organizador.
 
 Los resultados de API, PostgreSQL y navegador se registraron en las [evidencias de QA](qa-evidence.md).

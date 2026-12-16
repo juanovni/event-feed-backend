@@ -65,3 +65,15 @@ En Chromium, contra la API y PostgreSQL de QA aislado, se buscó una venta pendi
 El ID copiado se pegó en **Pegar transacciones**, junto con el costo total con IVA del reporte. La vista previa devolvió una **Coincidencia** por $0,06 dentro del evento seleccionado. Una consulta posterior a la API confirmó que el costo seguía pendiente de conciliación. La prueba terminó antes de aplicar el lote y no movió dinero real.
 
 Se eliminó la base efímera de QA. Este registro conserva el resultado agregado de la prueba. Los identificadores, archivos de siembra y capturas con datos ficticios quedaron fuera del commit.
+
+## Administración · Aplicar el lote PayPhone desde la vista previa
+
+En Chromium, con la API y PostgreSQL de QA aislados, se aplicó un lote ficticio desde la vista previa que mostraba una **Coincidencia** por $0,06. La API devolvió una venta conciliada y **Ventas pagadas recientes** cambió su estado de **Pendiente** a **Conciliado**. Tras recargar, se verificó en el navegador y en la API que el costo confirmado de $0,06 y la referencia del reporte seguían registrados.
+
+| Indicador del resumen por organizador | Antes | Después |
+|---|---:|---:|
+| Ventas pendientes de conciliar | 2 | 1 |
+| Costo total de PayPhone | $0,18 | $0,18 |
+| Liquidación calculada | $2,73 | $2,73 |
+
+El resumen se actualizó al aplicar el lote. Los importes se mantuvieron porque el costo confirmado coincidió con el estimado y una segunda venta ficticia siguió pendiente. No se registró un desembolso ni se movió dinero real. Se eliminó la base efímera y se conservaron solo los resultados agregados en esta evidencia.
