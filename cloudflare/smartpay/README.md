@@ -56,3 +56,13 @@ SMARTPAY_PILOT_ORGANIZER_EMAIL=info@thenextticket.com
 El backend autoriza la configuración solo para ese organizador y solo ofrece SmartPay en sus eventos con una cuenta SmartPay activa vinculada. La compra sigue disponible para cualquier comprador autorizado. En producción, una variable de piloto vacía deshabilita nuevas compras y la configuración de SmartPay. Las consultas y el reporte de comprobantes de intentos ya creados siguen accesibles para sus compradores.
 
 Para probar el flujo, verifica la cuenta de Banco Guayaquil del organizador en producción y vincúlala únicamente a los eventos que participen en la prueba. El Worker debe apuntar al backend de producción con el secreto de esa instancia.
+
+## Alta puntual de la cuenta de la tienda demo con alias fijo
+
+`scripts/provision-smartpay-demo.cjs` trabaja con la tienda `info@thenextticket.com` y su alias fijo. Usa una sesión con `DATABASE_URL` del entorno elegido y carga los datos bancarios de forma privada en `SMARTPAY_DEMO_BANK_ACCOUNT`, `SMARTPAY_DEMO_BENEFICIARY_NAME`, `SMARTPAY_DEMO_ACCOUNT_TYPE` (`AHORROS` o `CORRIENTE`) y, si corresponde, `SMARTPAY_DEMO_BENEFICIARY_EMAIL`. El script no carga un archivo de entorno por su cuenta y no imprime los datos bancarios.
+
+1. Ejecuta `node scripts/provision-smartpay-demo.cjs` para simular el alta. Comprueba la base indicada y el resultado.
+2. Ejecuta `node scripts/provision-smartpay-demo.cjs --apply` con la misma configuración si el resultado corresponde al alta esperada. La conexión nueva queda pendiente. Si el alias, la tienda y la cuenta ya coinciden, se conservan todos los datos y el estado existentes. Si hay un conflicto de alias o cuenta, o la tienda tiene otra conexión activa, el alta se detiene.
+3. Continúa la verificación desde **SmartPay** cuando llegue un aviso que corresponda a esa cuenta. La vinculación a eventos usa el flujo habitual de SmartPay.
+
+El script solo modifica la conexión de la tienda demo en la base seleccionada. No ejecuta el seeder ni configura el Worker o Gmail. Para recibir avisos en esa base, el Worker existente debe estar apuntando a su backend.

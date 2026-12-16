@@ -140,7 +140,9 @@ model Event {
   admissionSessions AdmissionSession[]
   admissionPolicyChanges AdmissionPolicyChange[]
   publicationStatus EventPublicationStatus @default(published)
+  pastEventArchive Boolean @default(false)
   submittedCommissionValue Int?
+  unifiedPricing Json?
   platformCommissionType EventCommissionType?
   platformCommissionValue Int?
   platformCommissionTaxRate Decimal? @db.Decimal(9, 6)
@@ -176,6 +178,7 @@ model Event {
   promoterPayments PromoterPayment[]
   organizerSettlementReviews OrganizerSettlementReview[]
   organizerSettlementPayments OrganizerSettlementPayment[]
+  smartPayFeeCuts SmartPayFeeCut[]
   admissionPasses AdmissionPass[]
   admissionScans AdmissionScan[]
   smartPayConnectionId String?
@@ -202,6 +205,7 @@ model EventImage {
 model EventTicketType {
   id         String    @id @default(uuid())
   name       String
+  publicPriceCents Int?
   price      Float
   quantity   Int
   validUntil DateTime?
@@ -435,6 +439,7 @@ enum PaymentMethod {
 model PaymentAttempt {
   method          PaymentMethod @default(PAYPHONE)
   smartPayCheckout SmartPayCheckout?
+  reversals        PaymentReversalMovement[]
   id              String   @id @default(uuid())
   ticketId        String   @unique
   ticket          Ticket   @relation(fields: [ticketId], references: [id])
@@ -451,6 +456,53 @@ model PaymentAttempt {
   @@index([status, abandonAfter])
 }
 
+enum PaymentReversalKind {
+  REFUND
+  CHARGEBACK
+}
+
+enum PaymentReversalStage {
+  OPENED
+  EXECUTING
+  CONFIRMED
+  FAILED
+  RECOVERED
+}
+
+enum PaymentReversalResponsibility {
+  ORGANIZER
+  PLATFORM
+}
+
+model PaymentReversalMovement {
+  id                 String @id @default(uuid())
+  attemptId          String
+  attempt            PaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  operationReference String
+  evidenceReference  String
+  inputHash          String
+  kind               PaymentReversalKind
+  stage              PaymentReversalStage
+  responsibility     PaymentReversalResponsibility
+  principalCents     Int
+  commissionCents    Int
+  taxCents           Int
+  providerFeeCents   Int
+  organizerDeltaCents Int
+  organizerExposureCents Int
+  settlementPaymentId String?
+  actorId            String
+  reason             String
+  affectedPassIds    String[]
+  usedPassIds        String[]
+  occurredAt         DateTime
+  createdAt          DateTime @default(now())
+
+  @@unique([attemptId, evidenceReference])
+  @@index([attemptId, operationReference, createdAt])
+  @@index([settlementPaymentId])
+}
+
 model TicketSettlement {
   id                          String   @id @default(uuid())
   ticketId                    String   @unique
@@ -460,6 +512,8 @@ model TicketSettlement {
   currency                    String
   ticketSubtotalCents         Int
   ticketTaxCents              Int
+  organizerMinimumCents      Int?
+  pricingVersion             String?
   buyerTotalCents             Int
   commissionRate              Decimal  @db.Decimal(9, 6)
   platformCommissionType      EventCommissionType?
@@ -473,10 +527,15 @@ model TicketSettlement {
   actualProcessingCents       Int?
   actualProcessingRecordedAt  DateTime?
   actualProcessingRecordedBy  String?
+  processingReportReference   String?
+  processingAdjustmentReason  String?
+  pendingProcessingCents      Int?
+  pendingProcessingReference  String?
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
 
   @@index([organizerId, eventId])
+  smartPayFeeEntries SmartPayFeeEntry[]
 }
 
 model SettlementConfig {
@@ -544,6 +603,7 @@ model AdmissionPass {
   redeemedAt   DateTime?
   redeemedBy   String?
   activeScanId String?
+  refundedAt   DateTime?
   redeemer     User?            @relation("PassRedeemer", fields: [redeemedBy], references: [id], onDelete: SetNull)
   createdAt    DateTime         @default(now())
   scans        AdmissionScan[]
@@ -807,6 +867,68 @@ model SmartPayCheckout {
   consumedMovement SmartPayMovement? @relation(fields: [consumedMovementId], references: [id], onDelete: Restrict)
 
   @@index([connectionId, reference])
+}
+
+model SmartPayFeeCut {
+  id           String @id @default(uuid())
+  eventId      String
+  event        Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  organizerId  String
+  currency     String
+  period       String
+  cutoffAt     DateTime
+  timeZone     String
+  issuedAt     DateTime
+  dueAt        DateTime
+  totalCents   Int
+  bankDetails  Json?
+  invoiceKey   String?
+  entries      SmartPayFeeEntry[]
+  payments     SmartPayFeePayment[]
+
+  @@unique([eventId, organizerId, currency, period])
+  @@index([organizerId, issuedAt])
+}
+
+model SmartPayFeeEntry {
+  id               String @id @default(uuid())
+  sourceKey        String @unique
+  cutId            String
+  cut              SmartPayFeeCut @relation(fields: [cutId], references: [id], onDelete: Restrict)
+  settlementId     String
+  settlement       TicketSettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  commissionCents  Int
+  taxCents         Int
+  confirmedAt      DateTime
+
+  @@index([cutId])
+  @@index([settlementId])
+}
+
+enum SmartPayFeePaymentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model SmartPayFeePayment {
+  id                String @id
+  cutId             String
+  cut               SmartPayFeeCut @relation(fields: [cutId], references: [id], onDelete: Restrict)
+  amountCents       Int
+  bankReference     String
+  verifiedReference String? @unique
+  proof             Bytes
+  proofType         String
+  proofHash         String
+  reportedAt        DateTime @default(now())
+  status            SmartPayFeePaymentStatus @default(PENDING)
+  decidedAt         DateTime?
+  decidedBy         String?
+  receivedAt        DateTime?
+  rejectionReason   String?
+
+  @@index([cutId, reportedAt])
 }
 
 enum SmartPayReviewDecision {

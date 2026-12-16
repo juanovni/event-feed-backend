@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { snapshotPurchaseAdmission } from "../admission/admission-policy.service";
 
+import { lockSmartPayFeeScope } from "../settlement/smartpay-fee-collection.service";
+
 type ReservedAttempt = {
   id: string;
   ticketId: string;
@@ -13,6 +15,13 @@ export async function completeReservedPayment(
 ) {
   const paymentId = attempt.id;
   const userId = attempt.ticket.userId;
+  if (transactionId === null) {
+    const sale = await tx.ticketSettlement.findFirst({
+      where: { ticketId: attempt.ticketId, pricingVersion: { not: null }, ticket: { payment: { method: "SMARTPAY" } } },
+      select: { eventId: true, currency: true },
+    });
+    if (sale) await lockSmartPayFeeScope(tx, sale.eventId, sale.currency);
+  }
   const expiryByEvent = await snapshotPurchaseAdmission(tx, attempt.ticketId);
   await tx.paymentAttempt.update({ where: { id: paymentId }, data: { status: "approved", providerId: transactionId } });
   await tx.ticket.update({ where: { id: attempt.ticketId }, data: { isPaid: true, paidAt: new Date(), transactionId } });

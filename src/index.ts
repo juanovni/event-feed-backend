@@ -8,6 +8,8 @@ import { startWhatsAppInbox } from "./services/whatsapp/whatsapp-inbox.service";
 
 import { startLocalPaymentAbandonment } from "./services/payment/payment.service";
 
+import { startSmartPayFeeCollection } from "./services/settlement/smartpay-fee-collection.service";
+
 const PORT = process.env.PORT || 4000;
 
 async function start() {
@@ -15,6 +17,7 @@ async function start() {
     await prisma.$connect();
     startWhatsAppInbox();
     startLocalPaymentAbandonment();
+    startSmartPayFeeCollection();
 
     //Socket
     const server = http.createServer(app);

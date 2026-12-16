@@ -1,0 +1,1 @@
+ALTER TABLE "Event" ADD COLUMN "pastEventArchive" BOOLEAN NOT NULL DEFAULT false;
