@@ -6,7 +6,7 @@ import { percentageCommission, settlementRates } from "../settlement/settlement.
 
 export const getEvents = async (authUserId?: string, isFollowing?: boolean) => {
   const events = await prisma.event.findMany({
-    where: { publicationStatus: "published", ...(authUserId ? {} : { eventDate: { gte: new Date() } }) },
+    where: { publicationStatus: "published", pastEventArchive: false, ...(authUserId ? {} : { eventDate: { gte: new Date() } }) },
     select: {
       id: true,
       user: {
@@ -461,7 +461,7 @@ export const getEventById = async (eventId: string, authUserId?: string) => {
 
 export const getEventsByUserId = async (userId: string, authUserId?: string) => {
   const events = await prisma.event.findMany({
-    where: { userId, publicationStatus: "published" },
+    where: { userId, publicationStatus: "published", pastEventArchive: false },
     select: {
       id: true,
       user: {

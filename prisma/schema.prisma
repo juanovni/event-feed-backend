@@ -140,6 +140,7 @@ model Event {
   admissionSessions AdmissionSession[]
   admissionPolicyChanges AdmissionPolicyChange[]
   publicationStatus EventPublicationStatus @default(published)
+  pastEventArchive Boolean @default(false)
   submittedCommissionValue Int?
   unifiedPricing Json?
   platformCommissionType EventCommissionType?

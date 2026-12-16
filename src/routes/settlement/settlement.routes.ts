@@ -102,9 +102,14 @@ router.put("/admin/config", async (req, res) => {
 const excludedDashboardEventIds = (process.env.SETTLEMENT_DASHBOARD_EXCLUDED_EVENT_IDS ?? "")
   .split(",").map(id => id.trim()).filter(Boolean);
 
+async function settlementDashboardExcludedEventIds() {
+  const archived = await prisma.event.findMany({ where: { pastEventArchive: true }, select: { id: true } });
+  return [...excludedDashboardEventIds, ...archived.map(event => event.id)];
+}
+
 router.get("/admin/events", async (req, res, next) => {
   try {
-    const events = await prisma.event.findMany({ where: { id: { notIn: excludedDashboardEventIds } }, select: { id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true, user: { select: { name: true, username: true } } }, orderBy: { eventDate: "desc" } });
+    const events = await prisma.event.findMany({ where: { pastEventArchive: false, id: { notIn: excludedDashboardEventIds } }, select: { id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true, user: { select: { name: true, username: true } } }, orderBy: { eventDate: "desc" } });
     const rows = events.map(event => ({ ...event, availability: settlementAvailability(event.endDate, event.settlementDelayDays) }));
     if (req.query.attention !== "1") return res.json(rows);
     const attention = await eventSettlementAttention(rows.filter(event => event.availability.status === "available").map(event => event.id));
@@ -334,19 +339,20 @@ router.post("/admin/events/:eventId/settlements/:currency/payment", async (req, 
 
 router.get("/admin/summary", async (_req, res) => {
   try {
+    const excludedEventIds = await settlementDashboardExcludedEventIds();
     const [rows, legacyCount, smartPayEntries] = await Promise.all([
       prisma.ticketSettlement.findMany({
-        where: { eventId: { notIn: excludedDashboardEventIds }, ticket: { isPaid: true } },
+        where: { eventId: { notIn: excludedEventIds }, ticket: { isPaid: true } },
         include: { ticket: { select: { itemsInOrder: true, payment: { select: { method: true } } } } },
       }),
       prisma.ticket.count({
         where: {
           isPaid: true, settlement: null,
-          NOT: { TicketItem: { some: {}, every: { eventId: { in: excludedDashboardEventIds } } } },
+          NOT: { TicketItem: { some: {}, every: { eventId: { in: excludedEventIds } } } },
         },
       }),
       prisma.smartPayFeeEntry.findMany({
-        where: { cut: { eventId: { notIn: excludedDashboardEventIds } } },
+        where: { cut: { eventId: { notIn: excludedEventIds } } },
         select: { commissionCents: true, cut: { select: { currency: true } } },
       }),
     ]);
@@ -424,8 +430,9 @@ router.get("/admin/summary", async (_req, res) => {
 });
 
 router.get("/admin/sales", async (_req, res) => {
+  const excludedEventIds = await settlementDashboardExcludedEventIds();
   const rows = await prisma.ticketSettlement.findMany({
-    where: { eventId: { notIn: excludedDashboardEventIds }, ticket: disbursableTicket },
+    where: { eventId: { notIn: excludedEventIds }, ticket: disbursableTicket },
     orderBy: { createdAt: "desc" },
     take: 100,
     include: { ticket: { select: { payment: { select: { id: true, method: true, providerId: true } } } } },

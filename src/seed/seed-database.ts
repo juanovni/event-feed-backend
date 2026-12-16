@@ -63,6 +63,7 @@ async function main() {
           attendees: 0,
           userStatus: "none",
           publicationStatus: "published",
+          pastEventArchive: true,
           userId: organizer.id,
           categoryId,
         },

@@ -26,7 +26,7 @@ const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
 router.get("/me/saved", authenticate, async (req, res) => {
-  const items = await prisma.savedEvent.findMany({ where: { userId: String(req.user!.id), event: { publicationStatus: "published" } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { eventId: true, createdAt: true, event: { select: { slug: true, title: true, eventDate: true, mediaUrl: true, EventImage: { where: { type: "event", status: "approved" }, select: { url: true }, orderBy: { createdAt: "desc" }, take: 1 } } } } });
+  const items = await prisma.savedEvent.findMany({ where: { userId: String(req.user!.id), event: { publicationStatus: "published", pastEventArchive: false } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { eventId: true, createdAt: true, event: { select: { slug: true, title: true, eventDate: true, mediaUrl: true, EventImage: { where: { type: "event", status: "approved" }, select: { url: true }, orderBy: { createdAt: "desc" }, take: 1 } } } } });
   return res.json({ items: items.map(item => ({ eventId: item.eventId, eventSlug: item.event.slug, eventTitle: item.event.title, eventDate: item.event.eventDate, imageUrl: item.event.EventImage[0]?.url || item.event.mediaUrl, savedAt: item.createdAt })) });
 });
 
@@ -60,7 +60,7 @@ router.get("/nearby", async (req, res) => {
     if (price === "free") clauses.push({ OR: [{ eventTicketTypes: { some: { price: 0 } } }, { eventTicketTypes: { none: {} }, cost: 0 }] });
     if (price === "paid") clauses.push({ OR: [{ eventTicketTypes: { some: { price: { gt: 0 } } } }, { eventTicketTypes: { none: {} }, cost: { gt: 0 } }] });
     if (price && price !== "free" && price !== "paid") return res.status(400).json({ message: "Filtro de precio inválido." });
-    const rows = await prisma.event.findMany({ where: { publicationStatus: "published", eventDate: { gte: start > new Date() ? start : new Date(), ...(end ? { lt: end } : {}) }, AND: clauses }, select: { id: true, slug: true, title: true, location: true, city: true, venue: true, lat: true, log: true, eventDate: true, mediaType: true, mediaUrl: true, cost: true, currency: true, category: { select: { id: true, name: true } }, user: { select: { id: true, name: true, username: true, avatar: true } }, eventTicketTypes: { select: { id: true, name: true, price: true, publicPriceCents: true, quantity: true, validUntil: true } } }, orderBy: [{ eventDate: "asc" }, { id: "asc" }], take: 101, ...(typeof cursor === "string" && cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    const rows = await prisma.event.findMany({ where: { publicationStatus: "published", pastEventArchive: false, eventDate: { gte: start > new Date() ? start : new Date(), ...(end ? { lt: end } : {}) }, AND: clauses }, select: { id: true, slug: true, title: true, location: true, city: true, venue: true, lat: true, log: true, eventDate: true, mediaType: true, mediaUrl: true, cost: true, currency: true, category: { select: { id: true, name: true } }, user: { select: { id: true, name: true, username: true, avatar: true } }, eventTicketTypes: { select: { id: true, name: true, price: true, publicPriceCents: true, quantity: true, validUntil: true } } }, orderBy: [{ eventDate: "asc" }, { id: "asc" }], take: 101, ...(typeof cursor === "string" && cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     const more = rows.length > 100;
     const items = rows.slice(0, 100);
     return res.json({ items, nextCursor: more ? items[items.length - 1].id : null });

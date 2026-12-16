@@ -96,3 +96,11 @@ El flujo registró un desembolso administrativo en la base efímera. No inició 
 La variable opcional `SETTLEMENT_DASHBOARD_EXCLUDED_EVENT_IDS` recibe IDs de eventos separados por comas. El panel excluye esos eventos de sus listados, selectores, ventas recientes e importes acumulados. Se verificó en lectura que el evento de prueba configurado localmente quedó fuera de las respuestas de Administración y que sus registros de liquidación seguían en la base. Los valores particulares se configuran en cada entorno.
 
 Chromium confirmó en el dashboard local que el evento de prueba configurado no aparecía en **Plazos por evento**, en el selector de **Conciliación por lote de PayPhone** ni al buscarlo en **Ventas pagadas recientes**. Al comparar los indicadores visibles con una consulta de solo lectura a PostgreSQL, el panel mostró **$1,00 recaudado**, **1 entrada vendida** y **$0,06 de costo PayPhone**. La venta de prueba de **$1,00** quedó fuera del agregado y su historial se conservó en la base. La evidencia registra únicamente los resultados agregados.
+
+### Archivo histórico tras volver a ejecutar el seeder
+
+Se ejecutó el seeder dos veces en PostgreSQL aislado. Los cuatro eventos históricos recibieron IDs nuevos en la segunda ejecución y volvieron a quedar marcados como archivo. En Chromium se verificó una tarjeta por evento en **Eventos pasados** y se abrieron las cuatro fichas enlazadas.
+
+Ninguno de esos eventos apareció en **Explorar**, en **Plazos por evento** ni en el selector de **Conciliación por lote**. Un evento de control sin la marca de archivo sí apareció en el feed y en Liquidaciones. **Ventas pagadas recientes** y los indicadores quedaron vacíos en esta base, que no contenía ventas. La base efímera se eliminó al terminar. Se conservaron como evidencia únicamente los resultados agregados.
+
+La migración de archivo histórico deja los eventos existentes sin marcar por defecto. El seeder asigna la marca a cada evento histórico que crea. En la base local habitual se marcaron únicamente los cuatro registros que coincidían con la definición del seed, sin recrearlos.
