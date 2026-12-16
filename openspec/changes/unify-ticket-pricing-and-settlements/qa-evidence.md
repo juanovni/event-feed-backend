@@ -30,3 +30,16 @@ Chromium ejecutó el recorrido contra la API y PostgreSQL aislados, con eventos,
 | Publicar cortes disponibles | Desde el diálogo se publicó un corte principal para una venta SmartPay ficticia confirmada antes del cierre. El corte mostró $0,30 de comisión, $0,05 de IVA, $0,00 en abonos y $0,35 de saldo pendiente. La API confirmó un único corte abierto, con un movimiento, al consultar desde otra sesión. Repetir la publicación devolvió cero cortes nuevos. | [Corte publicado](https://github.com/juanovni/event-feed-frontend/blob/aafa90335384653e9feaaceca887b8326b46988d/output/playwright/payment-audit/smartpay-publicar-corte-modal-qa.png) |
 
 Se cerró el entorno aislado al terminar. La publicación creó únicamente un registro de cobranza en la base ficticia. No se movió dinero real.
+
+## Administración · Conciliación PayPhone y resumen por organizador
+
+Se verificó el panel en Chromium a 1440 px y 390 px, con la API real sobre PostgreSQL aislado. Los dos recorridos se detuvieron en la vista previa.
+
+| Prueba | Resultado en escritorio y móvil |
+|---|---|
+| Arrastrar el Reporte global XLSX | El archivo rellenó la referencia y el formulario mantuvo USD bloqueado. La vista previa mostró una diferencia, una venta fuera del evento y una fila omitida por su estado. |
+| Pegar filas CSV | El pegado desde el portapapeles usó el ID de transacción de PayPhone y el costo total con IVA. La vista previa conservó la misma diferencia y la misma venta fuera del evento. |
+| Resumen por organizador | El navegador mostró $0,12 de costo de PayPhone y $1,82 de liquidación calculada. Ambos valores coincidieron con la API antes y después de las dos vistas previas. |
+| Distribución del panel | La conciliación y el resumen se mostraron en dos columnas en escritorio y se apilaron en móvil, sin desplazamiento horizontal de la página. |
+
+La base efímera se eliminó al terminar. La prueba no aplicó el lote ni movió dinero real. Esta evidencia conserva los resultados agregados y excluye los archivos, registros y capturas con datos del seed.
