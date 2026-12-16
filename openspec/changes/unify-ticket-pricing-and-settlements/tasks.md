@@ -27,6 +27,7 @@
 - [x] 4.3 Verificar vencimientos, comprobantes, abonos parciales, reintentos y confirmaciones tardías en QA aislado.
 - [ ] 4.4 Medir cobranza efectiva y costo de revisión durante el piloto.
 - [x] 4.5 Verificar que el seeder recree la conexión ficticia con alias fijo para la tienda demo y que Chromium la muestre pendiente en SmartPay. La entrega real de correo queda fuera de esta prueba.
+- [x] 4.6 Ejecutar el seeder de demo local y confirmar en Chromium el alias fijo, el estado pendiente y la ausencia de avisos bancarios.
 
 ## 5. Panel administrativo de liquidaciones
 

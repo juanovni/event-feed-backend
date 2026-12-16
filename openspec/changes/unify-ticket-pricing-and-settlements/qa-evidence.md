@@ -112,3 +112,9 @@ En PostgreSQL aislado se ejecutó el seeder en modos de desarrollo y prueba. En 
 En Chromium, la tienda demo mostró **Pendiente de verificación** en SmartPay. **Continuar configuración** abrió el alias de reenvío esperado y la cuenta ficticia enmascarada. En el paso de verificación, el panel indicó **Sin aviso bancario** y mantuvo deshabilitada la activación. La prueba del navegador no realizó escrituras ni transferencias. Las rutas auxiliares de control de acceso y promotores no estaban montadas en la API aislada y devolvieron 404. SmartPay respondió correctamente.
 
 El seeder solo guarda la vinculación en la base del entorno donde se ejecuta. Las reglas externas de Cloudflare y Gmail quedan bajo su configuración existente y el Worker conserva su propio destino de backend. El reenvío real de Cloudflare y Gmail quedó sin verificar. La base efímera se eliminó al terminar y los datos bancarios personales quedaron fuera del código y la evidencia.
+
+### Verificación del seeder en la demo local
+
+Se ejecutó el seeder únicamente contra PostgreSQL local. En Chromium, la tienda demo mostró una sola conexión ficticia de Banco Guayaquil en SmartPay, con el alias fijo esperado, estado **Pendiente de verificación** y el indicador **Sin aviso bancario**. El botón de activación permaneció deshabilitado y el navegador no hizo solicitudes de escritura durante la comprobación.
+
+No se modificaron producción, Cloudflare ni Gmail. El reenvío real de correo quedó sin verificar y no se movió dinero real. Esta evidencia contiene únicamente el resultado de la prueba y omite los datos bancarios.
