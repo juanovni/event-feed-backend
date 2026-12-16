@@ -90,3 +90,7 @@ En Chromium, con frontend, API y PostgreSQL aislados, se probó un evento fictic
 | Desembolso registrado | Se guardó un registro de **$1,82** con referencia ficticia. Se verificaron el importe y la referencia mediante la API y tras recargar el diálogo. |
 
 El flujo registró un desembolso administrativo en la base efímera. No inició una transferencia ni movió dinero real. Se eliminó el entorno aislado al terminar y se conservaron solo los resultados agregados.
+
+### Exclusión de eventos de prueba del panel administrativo
+
+La variable opcional `SETTLEMENT_DASHBOARD_EXCLUDED_EVENT_IDS` recibe IDs de eventos separados por comas. El panel excluye esos eventos de sus listados, selectores, ventas recientes e importes acumulados. Se verificó en lectura que el evento de prueba configurado localmente quedó fuera de las respuestas de Administración y que sus registros de liquidación seguían en la base. Los valores particulares se configuran en cada entorno.
