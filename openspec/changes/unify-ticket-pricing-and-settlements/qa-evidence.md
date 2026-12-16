@@ -94,3 +94,5 @@ El flujo registró un desembolso administrativo en la base efímera. No inició 
 ### Exclusión de eventos de prueba del panel administrativo
 
 La variable opcional `SETTLEMENT_DASHBOARD_EXCLUDED_EVENT_IDS` recibe IDs de eventos separados por comas. El panel excluye esos eventos de sus listados, selectores, ventas recientes e importes acumulados. Se verificó en lectura que el evento de prueba configurado localmente quedó fuera de las respuestas de Administración y que sus registros de liquidación seguían en la base. Los valores particulares se configuran en cada entorno.
+
+Chromium confirmó en el dashboard local que el evento de prueba configurado no aparecía en **Plazos por evento**, en el selector de **Conciliación por lote de PayPhone** ni al buscarlo en **Ventas pagadas recientes**. Al comparar los indicadores visibles con una consulta de solo lectura a PostgreSQL, el panel mostró **$1,00 recaudado**, **1 entrada vendida** y **$0,06 de costo PayPhone**. La venta de prueba de **$1,00** quedó fuera del agregado y su historial se conservó en la base. La evidencia registra únicamente los resultados agregados.

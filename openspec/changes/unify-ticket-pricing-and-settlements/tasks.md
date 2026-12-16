@@ -36,5 +36,6 @@
 - [x] 5.5 Verificar en Chromium el ID de PayPhone junto al intento de pago, la copia al portapapeles y la coincidencia al pegarlo con el costo del reporte.
 - [x] 5.6 Aplicar un lote PayPhone desde la vista previa en QA y comprobar el costo confirmado, la referencia persistida y la actualización del resumen por organizador.
 - [x] 5.7 Comprobar el bloqueo con conciliación incompleta y el registro de un desembolso ficticio tras conciliar todas las ventas PayPhone del evento.
+- [x] 5.8 Verificar en Chromium que el evento de prueba configurado quede fuera de los plazos, el selector, las ventas recientes y los totales del panel administrativo.
 
 Los resultados de API, PostgreSQL y navegador se registraron en las [evidencias de QA](qa-evidence.md).
