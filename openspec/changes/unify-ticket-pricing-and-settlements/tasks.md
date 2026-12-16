@@ -27,4 +27,9 @@
 - [x] 4.3 Verificar vencimientos, comprobantes, abonos parciales, reintentos y confirmaciones tardías en QA aislado.
 - [ ] 4.4 Medir cobranza efectiva y costo de revisión durante el piloto.
 
+## 5. Panel administrativo de liquidaciones
+
+- [x] 5.1 Verificar en escritorio y móvil la tabla de plazos, sus filtros, el guardado de días calendario y el diálogo de revisión.
+- [x] 5.2 Publicar un corte SmartPay desde el diálogo y comprobar el saldo persistido y el reintento sin duplicados en QA aislado.
+
 Los resultados de API, PostgreSQL y navegador se registraron en las [evidencias de QA](qa-evidence.md).

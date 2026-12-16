@@ -99,9 +99,20 @@ router.put("/admin/config", async (req, res) => {
   return res.json(parsed.data);
 });
 
-router.get("/admin/events", async (_req, res) => {
-  const events = await prisma.event.findMany({ select: { id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true, user: { select: { name: true, username: true } } }, orderBy: { eventDate: "desc" } });
-  return res.json(events.map(event => ({ ...event, availability: settlementAvailability(event.endDate, event.settlementDelayDays) })));
+router.get("/admin/events", async (req, res, next) => {
+  try {
+    const events = await prisma.event.findMany({ select: { id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true, user: { select: { name: true, username: true } } }, orderBy: { eventDate: "desc" } });
+    const rows = events.map(event => ({ ...event, availability: settlementAvailability(event.endDate, event.settlementDelayDays) }));
+    if (req.query.attention !== "1") return res.json(rows);
+    const attention = await eventSettlementAttention(rows.filter(event => event.availability.status === "available").map(event => event.id));
+    return res.json(rows.map(event => ({
+      ...event,
+      reviewPending: attention.reviewEvents.has(event.id),
+      readyToPay: attention.payableEvents.has(event.id),
+      payphoneDifferences: attention.differencesByEvent.get(event.id) ?? 0,
+      smartPayOutstanding: attention.smartPayByEvent.get(event.id) ?? [],
+    })));
+  } catch (error) { next(error); }
 });
 
 // Only for isolated development data: never enable this endpoint in production.
@@ -154,11 +165,23 @@ const disbursableTicket = {
   OR: [{ payment: null }, { payment: { method: "PAYPHONE" } }],
 } satisfies Prisma.TicketWhereInput;
 
-async function settlementSnapshot(eventId: string, currency: string, db: Prisma.TransactionClient = prisma) {
-  const sales = await db.ticketSettlement.findMany({ where: { eventId, currency, ticket: disbursableTicket }, orderBy: { id: "asc" }, select: { id: true, ticketId: true, buyerTotalCents: true, commissionCents: true, commissionTaxCents: true, actualProcessingCents: true, pendingProcessingCents: true, organizerMinimumCents: true, ticketTaxCents: true, ticket: { select: { payment: { select: { reversals: {
+const settlementSaleSelect = { id: true, ticketId: true, buyerTotalCents: true, commissionCents: true, commissionTaxCents: true, actualProcessingCents: true, pendingProcessingCents: true, organizerMinimumCents: true, ticketTaxCents: true, ticket: { select: { payment: { select: { reversals: {
     select: { id: true, organizerDeltaCents: true, organizerExposureCents: true, settlementPaymentId: true },
     orderBy: { id: "asc" },
-  } } } } } } });
+  } } } } } } satisfies Prisma.TicketSettlementSelect;
+
+type SettlementSale = Prisma.TicketSettlementGetPayload<{ select: typeof settlementSaleSelect }>;
+
+async function settlementSnapshot(eventId: string, currency: string, db: Prisma.TransactionClient = prisma) {
+  const sales = await db.ticketSettlement.findMany({
+    where: { eventId, currency, ticket: disbursableTicket },
+    orderBy: { id: "asc" },
+    select: settlementSaleSelect,
+  });
+  return calculateSettlementSnapshot(sales);
+}
+
+function calculateSettlementSnapshot(sales: SettlementSale[]) {
   const pendingFees = sales.filter(row => row.actualProcessingCents === null || row.pendingProcessingCents !== null).length;
   const rows = sales.map(({ pendingProcessingCents, organizerMinimumCents, ticketTaxCents, ticket, ...row }) => {
     const terms = organizerMinimumCents === null ? row : { ...row, organizerMinimumCents, ticketTaxCents };
@@ -179,6 +202,76 @@ async function settlementSnapshot(eventId: string, currency: string, db: Prisma.
     afterPaymentAdjustmentCents: afterPayment.reduce((sum, row) => sum + row.organizerDeltaCents, 0),
     afterPaymentExposureCents: Math.max(0, afterPayment.reduce((sum, row) => sum + row.organizerExposureCents, 0)),
     hash: createHash("sha256").update(JSON.stringify(rows)).digest("hex"),
+  };
+}
+
+async function eventSettlementAttention(reviewableEventIds: string[]) {
+  const [sales, reviews, payments, differences, smartPay] = await Promise.all([
+    prisma.ticketSettlement.findMany({
+      where: { eventId: { in: reviewableEventIds }, ticket: disbursableTicket },
+      orderBy: { id: "asc" },
+      select: { ...settlementSaleSelect, eventId: true, currency: true },
+    }),
+    prisma.organizerSettlementReview.findMany({
+      where: { eventId: { in: reviewableEventIds } },
+      orderBy: { createdAt: "desc" },
+      distinct: ["eventId", "currency"],
+      select: { eventId: true, currency: true, snapshotHash: true },
+    }),
+    prisma.organizerSettlementPayment.findMany({
+      where: { eventId: { in: reviewableEventIds } },
+      select: { eventId: true, currency: true },
+    }),
+    prisma.ticketSettlement.groupBy({
+      by: ["eventId"],
+      where: { pendingProcessingCents: { not: null }, ticket: { isPaid: true, payment: { method: "PAYPHONE", status: "approved" } } },
+      _count: { _all: true },
+    }),
+    prisma.$queryRaw<{ eventId: string; currency: string; outstandingCents: bigint }[]>`
+      SELECT balances."eventId", balances."currency", SUM(balances.outstanding)::bigint AS "outstandingCents"
+      FROM (
+        SELECT cut."eventId", cut."currency", cut."totalCents" - COALESCE(SUM(payment."amountCents"), 0) AS outstanding
+        FROM "SmartPayFeeCut" cut
+        LEFT JOIN "SmartPayFeePayment" payment ON payment."cutId" = cut.id AND payment.status = 'VERIFIED'
+        WHERE cut."totalCents" > 0
+        GROUP BY cut.id
+      ) balances
+      WHERE balances.outstanding > 0
+      GROUP BY balances."eventId", balances."currency"
+      ORDER BY balances."currency"
+    `,
+  ]);
+  const key = (eventId: string, currency: string) => JSON.stringify([eventId, currency]);
+  const paid = new Set(payments.map(payment => key(payment.eventId, payment.currency)));
+  const reviewHashes = new Map(reviews.map(review => [key(review.eventId, review.currency), review.snapshotHash]));
+  const groups = new Map<string, { eventId: string; sales: SettlementSale[] }>();
+  for (const { eventId, currency, ...sale } of sales) {
+    const groupKey = key(eventId, currency);
+    if (paid.has(groupKey)) continue;
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = { eventId, sales: [] };
+      groups.set(groupKey, group);
+    }
+    group.sales.push(sale);
+  }
+  const reviewEvents = new Set<string>();
+  const payableEvents = new Set<string>();
+  for (const [groupKey, group] of groups) {
+    const current = calculateSettlementSnapshot(group.sales);
+    if (!current.ready || current.amountCents > 2147483647) continue;
+    if (reviewHashes.get(groupKey) !== current.hash) reviewEvents.add(group.eventId);
+    else if (current.amountCents > 0) payableEvents.add(group.eventId);
+  }
+  const smartPayByEvent = new Map<string, { currency: string; cents: number }[]>();
+  for (const row of smartPay) {
+    const balances = smartPayByEvent.get(row.eventId) ?? [];
+    balances.push({ currency: row.currency, cents: Number(row.outstandingCents) });
+    smartPayByEvent.set(row.eventId, balances);
+  }
+  return {
+    reviewEvents, payableEvents, smartPayByEvent,
+    differencesByEvent: new Map(differences.map(row => [row.eventId, row._count._all])),
   };
 }
 
@@ -238,12 +331,15 @@ router.post("/admin/events/:eventId/settlements/:currency/payment", async (req, 
 
 router.get("/admin/summary", async (_req, res) => {
   try {
-    const [rows, legacyCount] = await Promise.all([
+    const [rows, legacyCount, smartPayEntries] = await Promise.all([
       prisma.ticketSettlement.findMany({
         where: { ticket: { isPaid: true } },
         include: { ticket: { select: { itemsInOrder: true, payment: { select: { method: true } } } } },
       }),
       prisma.ticket.count({ where: { isPaid: true, settlement: null } }),
+      prisma.smartPayFeeEntry.findMany({
+        select: { commissionCents: true, cut: { select: { currency: true } } },
+      }),
     ]);
     const organizers = await prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map(row => row.organizerId))] } },
@@ -254,6 +350,19 @@ router.get("/admin/summary", async (_req, res) => {
       salesCents: number; commissionCents: number; estimatedPayoutCents: number;
       reconciledPayoutCents: number | null; pendingFees: number; directTransferCents: number;
     }>();
+    const metrics = new Map<string, {
+      currency: string; ticketsSold: number; salesCents: number; estimatedPayoutCents: number;
+      commissionCents: number; payphoneCostCents: number; pendingPayphoneSales: number;
+    }>();
+    function currencyMetrics(currency: string) {
+      const existing = metrics.get(currency);
+      if (existing) return existing;
+      const totals = { currency, ticketsSold: 0, salesCents: 0, estimatedPayoutCents: 0,
+        commissionCents: 0, payphoneCostCents: 0, pendingPayphoneSales: 0 };
+      metrics.set(currency, totals);
+      return totals;
+    }
+
     for (const row of rows) {
       const key = JSON.stringify([row.organizerId, row.currency]);
       let group = summary.get(key);
@@ -268,6 +377,9 @@ router.get("/admin/summary", async (_req, res) => {
         };
         summary.set(key, group);
       }
+      const totals = currencyMetrics(row.currency);
+      totals.ticketsSold += row.ticket.itemsInOrder;
+      totals.salesCents += row.buyerTotalCents;
       group.ticketsSold += row.ticket.itemsInOrder;
       group.salesCents += row.buyerTotalCents;
       if (row.ticket.payment?.method === "SMARTPAY") {
@@ -275,7 +387,15 @@ router.get("/admin/summary", async (_req, res) => {
         continue;
       }
       group.commissionCents += row.commissionCents;
-      group.estimatedPayoutCents += protectedPayout(row.buyerTotalCents, row.commissionCents + row.commissionTaxCents, row.actualProcessingCents ?? row.estimatedProcessingCents, row.organizerMinimumCents, row.ticketTaxCents);
+      const processingCost = row.actualProcessingCents ?? row.estimatedProcessingCents;
+      const payout = protectedPayout(row.buyerTotalCents, row.commissionCents + row.commissionTaxCents, processingCost, row.organizerMinimumCents, row.ticketTaxCents);
+      group.estimatedPayoutCents += payout;
+      totals.estimatedPayoutCents += payout;
+      totals.commissionCents += row.commissionCents;
+      if (row.ticket.payment?.method === "PAYPHONE") {
+        totals.payphoneCostCents += processingCost;
+        if (row.actualProcessingCents === null || row.pendingProcessingCents !== null) totals.pendingPayphoneSales++;
+      }
       if (row.actualProcessingCents === null || row.pendingProcessingCents !== null) {
         group.pendingFees++;
         group.reconciledPayoutCents = null;
@@ -283,7 +403,10 @@ router.get("/admin/summary", async (_req, res) => {
         group.reconciledPayoutCents += protectedPayout(row.buyerTotalCents, row.commissionCents + row.commissionTaxCents, row.actualProcessingCents, row.organizerMinimumCents, row.ticketTaxCents);
       }
     }
-    return res.json({ organizers: [...summary.values()], legacyCount });
+    for (const entry of smartPayEntries) {
+      currencyMetrics(entry.cut.currency).commissionCents += entry.commissionCents;
+    }
+    return res.json({ organizers: [...summary.values()], legacyCount, metrics: [...metrics.values()] });
   } catch (error) {
     console.error("Error consultando resumen:", error);
     return res.status(500).json({ message: "No se pudo calcular el resumen." });
