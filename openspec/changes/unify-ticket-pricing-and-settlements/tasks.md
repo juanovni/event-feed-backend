@@ -41,5 +41,6 @@
 - [x] 5.7 Comprobar el bloqueo con conciliación incompleta y el registro de un desembolso ficticio tras conciliar todas las ventas PayPhone del evento.
 - [x] 5.8 Verificar en Chromium que el evento de prueba configurado quede fuera de los plazos, el selector, las ventas recientes y los totales del panel administrativo.
 - [x] 5.9 Verificar en Chromium que los eventos archivados por el seeder permanezcan en Eventos pasados y fuera de Liquidaciones tras recrearse con IDs distintos.
+- [x] 5.10 Verificar los filtros de organizador, evento y fechas, el alcance operativo de la conciliación, Hoy por defecto y Limpiar filtros en escritorio y móvil.
 
 Los resultados de API, PostgreSQL y navegador se registraron en las [evidencias de QA](qa-evidence.md).
