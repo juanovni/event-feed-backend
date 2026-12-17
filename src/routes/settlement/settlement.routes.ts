@@ -386,7 +386,7 @@ router.get("/admin/summary", async (req, res) => {
     });
     const summary = new Map<string, {
       organizerId: string; organizerName: string; currency: string; ticketsSold: number;
-      salesCents: number; commissionCents: number; estimatedPayoutCents: number;
+      salesCents: number; commissionCents: number; commissionTaxCents: number; estimatedPayoutCents: number;
       reconciledPayoutCents: number | null; pendingFees: number; directTransferCents: number; payphoneCostCents: number;
     }>();
     const metrics = new Map<string, {
@@ -411,7 +411,7 @@ router.get("/admin/summary", async (req, res) => {
           organizerId: row.organizerId,
           organizerName: organizer?.name || organizer?.username || row.organizerId,
           currency: row.currency,
-          ticketsSold: 0, salesCents: 0, commissionCents: 0, estimatedPayoutCents: 0,
+          ticketsSold: 0, salesCents: 0, commissionCents: 0, commissionTaxCents: 0, estimatedPayoutCents: 0,
           reconciledPayoutCents: 0, pendingFees: 0, directTransferCents: 0, payphoneCostCents: 0,
         };
         summary.set(key, group);
@@ -426,6 +426,7 @@ router.get("/admin/summary", async (req, res) => {
         continue;
       }
       group.commissionCents += row.commissionCents;
+      group.commissionTaxCents += row.commissionTaxCents;
       const processingCost = row.actualProcessingCents ?? row.estimatedProcessingCents;
       const payout = protectedPayout(row.buyerTotalCents, row.commissionCents + row.commissionTaxCents, processingCost, row.organizerMinimumCents, row.ticketTaxCents);
       group.estimatedPayoutCents += payout;

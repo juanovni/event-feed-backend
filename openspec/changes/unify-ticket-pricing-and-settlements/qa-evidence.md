@@ -146,3 +146,20 @@ Se verificaron los filtros de organizador, evento y fechas contra la API y Postg
 | Hoy por defecto | En escritorio y móvil, una segunda prueba abrió con Hoy seleccionado, ambas fechas correspondientes al día local, todos los organizadores y eventos y $24,00 de recaudación. Al limpiar, volvió a $129,00, seis entradas, cinco ventas recientes y cuatro eventos operativos. Al pulsar Hoy de nuevo se recuperaron los resultados diarios. |
 
 La conciliación y la revisión operativa mantienen el alcance completo del evento. Chromium comprobó la tabla y el panel a 1440 y 390 px sin desbordamiento horizontal de la página. Las pruebas llegaron hasta la vista previa del lote; no se aplicaron pagos ni se movió dinero real. Se conservaron únicamente los resultados agregados y se eliminó la base efímera.
+
+## Administración · IVA de comisión y deducciones en el resumen por organizador
+
+Se recrearon diez entradas ficticias en PostgreSQL aislado, con cobros PayPhone y SmartPay, y se comparó el resumen de la API con Chromium a 1440 y 390 px.
+
+| Concepto | Importe comprobado |
+|---|---:|
+| Total recaudado bruto | $10,48 |
+| Recibido directamente por SmartPay | -$2,00 |
+| Comisión de TheNextTicket sin IVA | -$0,36 |
+| IVA de comisión de TheNextTicket | -$0,07 |
+| Costo de PayPhone | -$0,51 |
+| Liquidación calculada | $7,54 |
+
+Los cuatro importes que se descuentan mostraron el signo negativo al inicio y el color rojo. El importe de liquidación conservó el color neón. El badge del organizador se ubicó a la derecha del título en el caso de un único resumen, fuera del detalle. Se verificaron seis filas en el resumen, incluida la nueva fila de IVA, y los cuatro indicadores principales. El rótulo del bruto se actualizó y se quitó del detalle la fila de entradas vendidas.
+
+La API calculó el IVA en centavos a partir de las ventas a liquidar. En esta prueba, la diferencia entre bruto, transferencias directas, comisión, IVA y PayPhone coincidió exactamente con $7,54. No se movió dinero real y se eliminó la base efímera. Las capturas con datos ficticios quedaron fuera de Git.
