@@ -132,3 +132,17 @@ Se probó `scripts/provision-smartpay-demo.cjs` contra PostgreSQL efímero de QA
 | Datos bancarios y movimientos | Se usaron datos sintéticos. La salida comprobada omitió el número de cuenta y el titular. La base quedó sin movimientos bancarios. |
 
 La base efímera se eliminó al terminar. La prueba no consultó ni escribió en producción y no cambió Cloudflare o Gmail. El destino del Worker y la disponibilidad del alias en producción siguen sin verificar.
+
+## Administración · Filtros globales de Liquidaciones
+
+Se verificaron los filtros de organizador, evento y fechas contra la API y PostgreSQL aislado. Se usaron dos organizadores, ventas de distintos días, un corte SmartPay y un evento archivado. La API rechazó rangos inválidos y comprobó el alcance de organizador y evento, incluidos los límites del día de Ecuador continental (UTC-5). Las ventas se filtran por fecha de confirmación, los movimientos de comisión SmartPay por su fecha de confirmación y los plazos por la fecha prevista de revisión.
+
+| Comprobación en Chromium | Resultado |
+|---|---|
+| Resumen sin filtros | Recaudación agregada de $105,00 en la primera prueba. |
+| Organizador y evento | $75,00 al seleccionar un organizador y $55,00 al elegir uno de sus eventos. El selector de conciliación quedó limitado al ámbito, con selección automática del evento. |
+| Fecha dentro del mismo evento | $45,00 de recaudación, con la comisión SmartPay aplicable. Al revisar la liquidación permanecieron visibles los dos costos pendientes del evento; la vista previa de conciliación encontró una venta anterior al rango. |
+| Limpiar filtros | Restauró los indicadores, el resumen por organizador, los plazos y las ventas globales. Al cambiar el organizador se descartó la vista previa del lote del evento anterior. |
+| Hoy por defecto | En escritorio y móvil, una segunda prueba abrió con Hoy seleccionado, ambas fechas correspondientes al día local, todos los organizadores y eventos y $24,00 de recaudación. Al limpiar, volvió a $129,00, seis entradas, cinco ventas recientes y cuatro eventos operativos. Al pulsar Hoy de nuevo se recuperaron los resultados diarios. |
+
+La conciliación y la revisión operativa mantienen el alcance completo del evento. Chromium comprobó la tabla y el panel a 1440 y 390 px sin desbordamiento horizontal de la página. Las pruebas llegaron hasta la vista previa del lote; no se aplicaron pagos ni se movió dinero real. Se conservaron únicamente los resultados agregados y se eliminó la base efímera.

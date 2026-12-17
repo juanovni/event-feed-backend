@@ -107,9 +107,25 @@ async function settlementDashboardExcludedEventIds() {
   return [...excludedDashboardEventIds, ...archived.map(event => event.id)];
 }
 
+const dashboardFiltersSchema = z.object({
+  organizerId: z.string().uuid().optional(),
+  eventId: z.string().uuid().optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+}).refine(filters => !filters.from || !filters.to || filters.from <= filters.to);
+
+function dashboardDateFilter(filters: z.infer<typeof dashboardFiltersSchema>) {
+  if (!filters.from && !filters.to) return undefined;
+  // Ecuador continental (UTC-5): include the entire last calendar day.
+  return {
+    gte: filters.from ? new Date(filters.from + "T00:00:00-05:00") : undefined,
+    lt: filters.to ? new Date(+new Date(filters.to + "T00:00:00-05:00") + 86400000) : undefined,
+  };
+}
+
 router.get("/admin/events", async (req, res, next) => {
   try {
-    const events = await prisma.event.findMany({ where: { pastEventArchive: false, id: { notIn: excludedDashboardEventIds } }, select: { id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true, user: { select: { name: true, username: true } } }, orderBy: { eventDate: "desc" } });
+    const events = await prisma.event.findMany({ where: { pastEventArchive: false, id: { notIn: excludedDashboardEventIds } }, select: { id: true, title: true, eventDate: true, endDate: true, settlementDelayDays: true, user: { select: { id: true, name: true, username: true } } }, orderBy: { eventDate: "desc" } });
     const rows = events.map(event => ({ ...event, availability: settlementAvailability(event.endDate, event.settlementDelayDays) }));
     if (req.query.attention !== "1") return res.json(rows);
     const attention = await eventSettlementAttention(rows.filter(event => event.availability.status === "available").map(event => event.id));
@@ -337,22 +353,30 @@ router.post("/admin/events/:eventId/settlements/:currency/payment", async (req, 
   return result.ok ? res.json({ ok: true }) : res.status(409).json({ message: result.message });
 });
 
-router.get("/admin/summary", async (_req, res) => {
+router.get("/admin/summary", async (req, res) => {
+  const parsed = dashboardFiltersSchema.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ message: "Filtros de liquidación inválidos." });
+  const { organizerId, eventId } = parsed.data;
+  const date = dashboardDateFilter(parsed.data);
   try {
     const excludedEventIds = await settlementDashboardExcludedEventIds();
+    const scope = { organizerId, eventId: { equals: eventId, notIn: excludedEventIds } };
+    const legacyScope = organizerId || eventId
+      ? { some: { eventId: scope.eventId, event: { userId: organizerId } } }
+      : undefined;
     const [rows, legacyCount, smartPayEntries] = await Promise.all([
       prisma.ticketSettlement.findMany({
-        where: { eventId: { notIn: excludedEventIds }, ticket: { isPaid: true } },
+        where: { ...scope, ticket: { isPaid: true, paidAt: date } },
         include: { ticket: { select: { itemsInOrder: true, payment: { select: { method: true } } } } },
       }),
       prisma.ticket.count({
         where: {
-          isPaid: true, settlement: null,
+          isPaid: true, settlement: null, paidAt: date, TicketItem: legacyScope,
           NOT: { TicketItem: { some: {}, every: { eventId: { in: excludedEventIds } } } },
         },
       }),
       prisma.smartPayFeeEntry.findMany({
-        where: { cut: { eventId: { notIn: excludedEventIds } } },
+        where: { cut: scope, confirmedAt: date },
         select: { commissionCents: true, cut: { select: { currency: true } } },
       }),
     ]);
@@ -429,11 +453,15 @@ router.get("/admin/summary", async (_req, res) => {
   }
 });
 
-router.get("/admin/sales", async (_req, res) => {
+router.get("/admin/sales", async (req, res) => {
+  const parsed = dashboardFiltersSchema.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ message: "Filtros de liquidación inválidos." });
+  const { organizerId, eventId } = parsed.data;
+  const date = dashboardDateFilter(parsed.data);
   const excludedEventIds = await settlementDashboardExcludedEventIds();
   const rows = await prisma.ticketSettlement.findMany({
-    where: { eventId: { notIn: excludedEventIds }, ticket: disbursableTicket },
-    orderBy: { createdAt: "desc" },
+    where: { organizerId, eventId: { equals: eventId, notIn: excludedEventIds }, ticket: { ...disbursableTicket, paidAt: date } },
+    orderBy: [{ ticket: { paidAt: { sort: "desc", nulls: "last" } } }, { createdAt: "desc" }, { id: "desc" }],
     take: 100,
     include: { ticket: { select: { payment: { select: { id: true, method: true, providerId: true } } } } },
   });
