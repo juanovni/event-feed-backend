@@ -35,10 +35,12 @@ export class TicketService {
       throw new Error("Uno o más tipos de ticket no existen.");
     }
 
+    const now = new Date();
     if (items.some(item => {
       const type = ticketTypes.find(t => t.id === item.eventTicketTypeId);
       return !type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" ||
-        (type.validUntil !== null && type.validUntil < new Date()) ||
+        type.event.eventDate <= now ||
+        (type.validUntil !== null && type.validUntil < now) ||
         item.quantity > type.quantity || !Number.isFinite(type.price) || type.price < 0;
     })) {
       throw new Error("Una o más entradas no son válidas o no están disponibles.");

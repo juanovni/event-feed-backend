@@ -1,16 +1,40 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 
+const publicProfileSelect = {
+  id: true,
+  name: true,
+  lastName: true,
+  username: true,
+  description: true,
+  avatar: true,
+  location: true,
+  role: true,
+  createdAt: true,
+} satisfies Prisma.UserSelect;
 
-export const getUserById = async (id: string) => {
+const privateProfileSelect = {
+  email: true,
+  phone: true,
+  birthdate: true,
+  gender: true,
+  isVerified: true,
+  categories: { select: { id: true, name: true } },
+} satisfies Prisma.UserSelect;
+
+export const getUserById = async (id: string, viewerId: string) => {
   return prisma.user.findUnique({
     where: { id },
-    include: { categories: true },
+    select: {
+      ...publicProfileSelect,
+      ...(id === viewerId ? privateProfileSelect : {}),
+    },
   });
 };
 
 export const getUsers = async () => {
   return prisma.user.findMany({
-    select: { id: true, name: true, email: true, createdAt: true },
+    select: { id: true, name: true, createdAt: true },
   });
 };
 

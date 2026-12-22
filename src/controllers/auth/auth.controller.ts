@@ -9,6 +9,10 @@ import {
 } from "../../config/jwt";
 import { completeRegisterService, preRegisterService } from "../../services/user/registerUser.service";
 
+const invalidCredentials = { message: "Credenciales incorrectas" };
+// Keep password verification work comparable for missing and unverified accounts.
+const dummyPasswordHash = bcrypt.hashSync("invalid-login-placeholder", 10);
+
 export const preRegister = async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
@@ -55,10 +59,12 @@ export const register = async (req: Request, res: Response) => {
 };
 
 export const login = async (req: Request, res: Response) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body ?? {};
+  if (typeof email !== "string" || typeof password !== "string") {
+    return res.status(400).json(invalidCredentials);
+  }
 
   try {
-
     const user = await prisma.user.findUnique({
       where: { email, isVerified: true },
       include: {
@@ -71,10 +77,8 @@ export const login = async (req: Request, res: Response) => {
       },
     });
 
-    if (!user) return res.status(400).json({ message: "Credenciales incorrectas o usuario no verificado" });
-
-    const valid = await bcrypt.compare(password, user.password);
-    if (!valid) return res.status(400).json({ message: "Credenciales incorrectas" });
+    const valid = await bcrypt.compare(password, user?.password ?? dummyPasswordHash);
+    if (!user || !valid) return res.status(400).json(invalidCredentials);
 
     const accessToken = generateAccessToken(user.id);
     const refreshToken = generateRefreshToken(user.id);
@@ -118,21 +122,21 @@ export const refresh = async (req: Request, res: Response) => {
     return res.status(401).json({ message: "Token de actualización no proporcionado" });
 
   try {
-    const payload = verifyRefreshToken(refreshToken) as { id: number };
-    const user = await prisma.user.findUnique({ where: { id: String(payload.id) } });
+    const payload = verifyRefreshToken(refreshToken) as { id: string };
+    const userId = String(payload.id);
+    const newAccessToken = generateAccessToken(userId);
+    const newRefreshToken = generateRefreshToken(userId);
 
-    if (!user || user.refreshToken !== refreshToken)
-      return res.status(403).json({ message: "Refresh token inválido" });
-
-    const newAccessToken = generateAccessToken(user.id);
-    const newRefreshToken = generateRefreshToken(user.id);
-
-    await prisma.user.update({
-      where: { id: user.id },
+    const updated = await prisma.user.updateMany({
+      where: { id: userId, refreshToken },
       data: { refreshToken: newRefreshToken },
     });
 
-    res.json({ accessToken: newAccessToken, refreshToken: newRefreshToken });
+    if (updated.count !== 1) {
+      return res.status(403).json({ message: "Refresh token inválido" });
+    }
+
+    return res.json({ accessToken: newAccessToken, refreshToken: newRefreshToken });
   } catch (error) {
     console.error(error);
     res.status(403).json({ message: "Refresh token inválido o expirado" });
@@ -143,14 +147,15 @@ export const logout = async (req: Request, res: Response) => {
   const { refreshToken } = req.body;
 
   try {
-    const payload = verifyRefreshToken(refreshToken) as { id: number };
-
-    await prisma.user.update({
-      where: { id: String(payload.id) },
+    const payload = verifyRefreshToken(refreshToken) as { id: string };
+    const updated = await prisma.user.updateMany({
+      where: { id: String(payload.id), refreshToken },
       data: { refreshToken: null },
     });
-
-    res.json({ message: "Sesión cerrada correctamente" });
+    if (updated.count !== 1) {
+      return res.status(403).json({ message: "Refresh token inválido" });
+    }
+    return res.json({ message: "Sesión cerrada correctamente" });
   } catch {
     res.status(400).json({ message: "Token inválido" });
   }

@@ -1,0 +1,93 @@
+[
+  {
+    "id": "C01",
+    "description": "Listado general protegido y proyección mínima",
+    "status": "PASS",
+    "details": {
+      "accounts": 28,
+      "anonymous": 401,
+      "invalid": 401,
+      "buyer": 403,
+      "organizer": 403,
+      "administrator": 200,
+      "listFields": [
+        "createdAt",
+        "id",
+        "name"
+      ],
+      "emailRows": 0,
+      "adminOrganizerDirectory": 200,
+      "buyerOrganizerDirectory": 403,
+      "cacheControl": "no-store"
+    }
+  },
+  {
+    "id": "C02",
+    "description": "Perfil ajeno público mínimo y datos privados del titular",
+    "status": "PASS",
+    "details": {
+      "otherBuyer": 200,
+      "administratorOther": 200,
+      "self": 200,
+      "missing": 404,
+      "publicFields": [
+        "avatar",
+        "createdAt",
+        "description",
+        "id",
+        "lastName",
+        "location",
+        "name",
+        "role",
+        "username"
+      ],
+      "privateFieldsExposed": [],
+      "ownPrivateFieldsPreserved": [
+        "email",
+        "birthdate",
+        "gender",
+        "phone",
+        "categories",
+        "isVerified"
+      ],
+      "credentialFieldsExposed": [],
+      "publisherRolePreserved": true,
+      "suggestions": 200,
+      "cacheControl": "no-store"
+    }
+  },
+  {
+    "id": "C03",
+    "description": "Actualizar perfil no devuelve credenciales ni permite elevar privilegios",
+    "status": "PASS",
+    "details": {
+      "anonymous": 401,
+      "json": 200,
+      "multipart": 200,
+      "adminRoute": 403,
+      "responseFields": [
+        "avatar",
+        "birthdate",
+        "categories",
+        "createdAt",
+        "description",
+        "email",
+        "gender",
+        "id",
+        "isVerified",
+        "lastName",
+        "location",
+        "name",
+        "phone",
+        "role",
+        "username"
+      ],
+      "credentialFieldsExposed": [],
+      "protectedFieldsUnchanged": true,
+      "phoneAndCategoriesSaved": true,
+      "ownProfile": 200,
+      "otherProfile": 200,
+      "cacheControl": "no-store"
+    }
+  }
+]

@@ -13,7 +13,7 @@ import {
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
-router.get("/", listUsersHandler);
+router.get("/", authenticate, listUsersHandler);
 router.put("/me", authenticate, upload.single("avatar"), updateUser);
 router.get("/suggestions", authenticate, getUserSuggestions);
 router.get("/:id", authenticate, getUserByIdHandler);
