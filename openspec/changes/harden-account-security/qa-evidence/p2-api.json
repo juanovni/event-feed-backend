@@ -1,0 +1,90 @@
+[
+  {
+    "id": "A26",
+    "description": "Orden legada rechaza eventos iniciados o finalizados, preserva creación válida",
+    "status": "PASS",
+    "details": {
+      "rejected": {
+        "closed": {
+          "quote": 400,
+          "legacy": 400,
+          "stock": 3
+        },
+        "started": {
+          "quote": 400,
+          "legacy": 400,
+          "stock": 3
+        },
+        "expired": {
+          "quote": 400,
+          "legacy": 400,
+          "stock": 3
+        },
+        "draft": {
+          "quote": 400,
+          "legacy": 400,
+          "stock": 3
+        }
+      },
+      "mixed": 400,
+      "rejectedOrders": 0,
+      "rejectedItems": 0,
+      "available": {
+        "quote": 200,
+        "legacy": 201,
+        "backendTotalCents": 1380,
+        "paid": false,
+        "qr": 404
+      },
+      "payments": 0
+    }
+  },
+  {
+    "id": "B16",
+    "description": "Logout con refresh anterior no revoca sesión vigente, rotación atómica y compatibilidad",
+    "status": "PASS",
+    "details": {
+      "distinctLoginTokens": true,
+      "sameSecondIssuance": false,
+      "oldLogout": 403,
+      "currentRefresh": 200,
+      "oldRefresh": 403,
+      "logoutAfterRotation": 403,
+      "concurrentRefresh": {
+        "accepted": 1,
+        "rejected": 5
+      },
+      "currentLogout": 200,
+      "postLogoutRefresh": 403,
+      "previousFormatRefresh": 200,
+      "logoutRefreshRace": {
+        "logout": 200,
+        "refresh": 403
+      },
+      "sessionStateConsistent": true
+    }
+  },
+  {
+    "id": "C05",
+    "description": "Mensaje idéntico para cuenta conocida, inexistente y sin verificar, con comprobación bcrypt",
+    "status": "PASS",
+    "details": {
+      "registered": 400,
+      "missing": 400,
+      "unverified": 400,
+      "unverifiedCorrectPassword": 400,
+      "invalidPayload": 400,
+      "message": "Credenciales incorrectas",
+      "failedSessionUnchanged": true,
+      "validLogin": 200,
+      "medianMs": {
+        "registered": 87,
+        "missing": 87,
+        "unverified": 84,
+        "unverifiedCorrectPassword": 84
+      },
+      "samplesPerVariant": 5,
+      "timingObservational": true
+    }
+  }
+]

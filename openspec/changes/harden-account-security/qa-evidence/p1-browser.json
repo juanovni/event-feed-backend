@@ -1,0 +1,10 @@
+{
+  "id": "C03-browser",
+  "status": "PASS",
+  "details": {
+    "version": 1,
+    "sensitiveProfileFields": [],
+    "sessionPreserved": true,
+    "profilePreserved": true
+  }
+}

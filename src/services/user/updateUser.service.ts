@@ -22,9 +22,7 @@ export const updateUserService = async (userId: string, data: UpdateUserDto) => 
           }
           : undefined,
       },
-      include: {
-        categories: true,
-      },
+      select: { id: true },
     });
 
     return updatedUser;

@@ -5,24 +5,30 @@ import { v2 as cloudinary } from 'cloudinary';
 import prisma from "../../prisma/client";
 cloudinary.config(process.env.CLOUDINARY_URL ?? '');
 
-export const listUsersHandler = async (_req: Request, res: Response) => {
-  const users = await userService.getUsers();
+export const listUsersHandler = async (req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  const actor = await prisma.user.findUnique({
+    where: { id: String(req.user!.id) },
+    select: { role: true },
+  });
+  if (actor?.role !== "admin") {
+    return res.status(403).json({ message: "No autorizado." });
+  }
 
-  res.json(users);
+  return res.json(await userService.getUsers());
 };
 
 export const getUserByIdHandler = async (req: Request, res: Response) => {
   try {
+    res.set("Cache-Control", "no-store");
     const { id } = req.params;
-    const user = await userService.getUserById(id);
+    const user = await userService.getUserById(id, String(req.user!.id));
 
     if (!user) {
       return res.status(404).json({ message: "Usuario no encontrado" });
     }
 
-    const { password, refreshToken, phone, ...safeUser } = user;
-
-    return res.json(id === String(req.user?.id) ? { ...safeUser, phone } : safeUser);
+    return res.json(user);
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: "Error al obtener el usuario" });
@@ -79,7 +85,8 @@ export const updateUser = async (req: Request, res: Response) => {
     }
 
     // 4. Obtener usuario actualizado para la respuesta
-    const user = await userService.getUserById(String(userId));
+    res.set("Cache-Control", "no-store");
+    const user = await userService.getUserById(String(userId), String(userId));
 
     return res.json({
       message: "Usuario actualizado correctamente",

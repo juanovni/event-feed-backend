@@ -1,0 +1,10 @@
+{
+  "database": "tnt_user_privacy_qa",
+  "accountCount": 28,
+  "externalCalls": 0,
+  "emailCalls": 0,
+  "paymentAttempts": 0,
+  "tests": 3,
+  "pass": 3,
+  "fail": 0
+}
