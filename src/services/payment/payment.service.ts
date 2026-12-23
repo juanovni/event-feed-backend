@@ -83,7 +83,7 @@ async function requestPayphone(path: string, token: string, body: object) {
 
 const SMARTPAY_RESERVATION_MINUTES = 15;
 
-export async function quotePayment(items: PurchaseItem[]) {
+export async function quotePayment(items: PurchaseItem[], db: Prisma.TransactionClient = prisma) {
   const config = configuration();
   if (!Array.isArray(items) || !items.length || items.length > 20 ||
       items.some(item => !item || typeof item.eventId !== "string" ||
@@ -93,7 +93,7 @@ export async function quotePayment(items: PurchaseItem[]) {
       new Set(items.map(item => item.eventId)).size !== 1) {
     throw new Error("La selección de entradas no es válida.");
   }
-  const types = await prisma.eventTicketType.findMany({
+  const types = await db.eventTicketType.findMany({
     where: { id: { in: items.map(item => item.eventTicketTypeId) } },
     include: { event: true },
   });
@@ -122,7 +122,7 @@ export async function quotePayment(items: PurchaseItem[]) {
     ...(pricing ? { unifiedPricing: true, quoteToken: issueUnifiedQuote(config.token, pricing, items[0].eventId, items, unifiedAmounts(pricing, items).buyerTotal) } : {}),
     currency: config.currency,
     smartPayReservationMinutes: SMARTPAY_RESERVATION_MINUTES,
-    smartPayAvailable: pilotEmail !== null && config.currency === "USD" && subtotal + tax > 0 && Boolean(await prisma.smartPayConnection.findFirst({
+    smartPayAvailable: pilotEmail !== null && config.currency === "USD" && subtotal + tax > 0 && Boolean(await db.smartPayConnection.findFirst({
       where: {
         status: "ACTIVE",
         organizer: { role: "publisher", ...(pilotEmail ? { email: { equals: pilotEmail, mode: "insensitive" } } : {}) },

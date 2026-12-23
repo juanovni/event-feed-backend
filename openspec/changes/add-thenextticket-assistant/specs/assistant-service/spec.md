@@ -56,7 +56,7 @@ El servicio SHALL acotar longitud, frecuencia, tamaño de resultados y tiempo de
 - **WHEN** se supera la cuota o falla un servicio de asistencia
 - **THEN** retorna una respuesta controlada con alternativa al flujo existente y las operaciones de compra y canje continúan funcionando
 
-### Requirement: Paridad futura del canal WhatsApp
+### Requirement: Paridad del canal WhatsApp
 
 Al introducir el adaptador WhatsApp, el servicio SHALL compartir las reglas públicas de búsqueda y conservar atribución de enlaces, verificación de webhook, deduplicación y consentimiento del canal.
 
@@ -67,3 +67,24 @@ Al introducir el adaptador WhatsApp, el servicio SHALL compartir las reglas púb
 #### Scenario: Consulta privada en WhatsApp
 - **WHEN** un número telefónico solicita estado de una compra propia
 - **THEN** se dirige a la sesión web autorizada sin revelar datos privados por identidad telefónica sola
+
+
+### Requirement: Procesamiento ordenado y recuperación de mensajes de WhatsApp
+
+El adaptador SHALL procesar en orden los mensajes de cada remitente, preservar deduplicación y ventana de atención, y limitar las consultas. SHALL conservar únicamente los metadatos entrantes necesarios para atribución y consentimiento después del manejo.
+
+#### Scenario: Entrega duplicada o consultas concurrentes
+- **WHEN** se recibe de nuevo el mismo ID o dos workers toman mensajes consecutivos del mismo remitente
+- **THEN** el mensaje se procesa una vez y el posterior utiliza el contexto del anterior
+
+#### Scenario: Claim interrumpido
+- **WHEN** expira el claim de un mensaje antes de comenzar su manejo
+- **THEN** se vuelve a dejar pendiente de forma segura
+
+#### Scenario: Entrega potencialmente ambigua
+- **WHEN** expira el claim después de comenzar el manejo, o se desconoce si el proveedor aceptó el mensaje
+- **THEN** el registro queda fallido y no se reenvía automáticamente
+
+#### Scenario: Búsqueda fuera de límites
+- **WHEN** vence la ventana de atención, se excede la cuota por remitente o el motor alcanza el límite de búsqueda
+- **THEN** el sistema evita envíos fuera de ventana o respuestas repetidas y ofrece alternativa de catálogo cuando corresponde

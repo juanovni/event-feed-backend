@@ -20,12 +20,12 @@
 - [x] Definir orientación vía FAQ, política de contexto privado sin persistencia y consentimiento para analítica agregada.
 - [ ] Definir soporte humano operativo y su destino antes de activar handoff.
 
-## 4. Canal WhatsApp (fase posterior)
+## 4. Canal WhatsApp (fase 3)
 
-- [ ] Adaptar el catálogo WhatsApp al motor compartido después de validar el MVP web.
-- [ ] Preservar enlaces atribuidos, consentimiento, plantillas y firma de webhook.
-- [ ] Evaluar recuperación de claim del worker, límite de consultas y deduplicación ante reintentos.
-- [ ] Ejecutar pruebas de paridad de canal simuladas, sin notificaciones reales.
+- [x] Adaptar el catálogo WhatsApp al motor compartido después de validar el MVP web.
+- [x] Preservar enlaces atribuidos, consentimiento, plantillas y firma de webhook.
+- [x] Evaluar recuperación de claim del worker, límite de consultas y deduplicación ante reintentos.
+- [x] Ejecutar pruebas de paridad de canal simuladas, sin notificaciones reales.
 
 ## 5. QA y lanzamiento gradual
 
@@ -35,3 +35,5 @@
 - [x] Documentar evidencias de la fase pública en `qa-phase-1.md`; flag opt-in.
 - [ ] Validar criterios de aceptación del piloto productivo antes de habilitarlo.
 - [ ] Evaluar IA pública de forma separada tras medir demanda y validar presupuesto y política de datos.
+
+Evidencias de paridad, webhook, consentimiento y recuperación en `qa-phase-3.md`. Migración de claims validada exclusivamente en QA.

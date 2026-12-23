@@ -1,14 +1,31 @@
+import type { Prisma } from "@prisma/client";
 import { privateAssistantIntent, refund } from "./assistant-intent";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { findCatalogEvents } from "../event/event-catalog.service";
-import { interpretCatalogMessage, type CatalogFilters } from "../whatsapp/whatsapp-catalog-filters";
+import { catalogFiltersSchema, interpretCatalogMessage, type CatalogLocation } from "../whatsapp/whatsapp-catalog-filters";
 import { quotePayment } from "../payment/payment.service";
 import { assistantFaqVersion, findAssistantFaq, type AssistantAction } from "./assistant-faq";
 
 const ttl = 30 * 60_000;
 const maxContexts = 2_000;
-type Filters = CatalogFilters & { tableOnly?: boolean; ticketName?: string; keyword?: string };
-type Context = { filters: Filters; eventSlug?: string; awaitingEvent?: boolean; expires: number };
+const sharedFiltersSchema = catalogFiltersSchema.extend({
+  tableOnly: z.boolean().optional(), ticketName: z.string().optional(), keyword: z.string().optional(),
+});
+const publicContextSchema = z.object({
+  filters: sharedFiltersSchema, eventSlug: z.string().optional(), awaitingEvent: z.boolean().optional(),
+});
+type Filters = z.infer<typeof sharedFiltersSchema>;
+export type PublicAssistantContext = z.infer<typeof publicContextSchema>;
+type Context = PublicAssistantContext & { expires: number };
+
+// The WhatsApp context column previously contained only the flat catalog filters.
+export function readPublicAssistantContext(value: unknown): PublicAssistantContext {
+  const current = publicContextSchema.safeParse(value);
+  if (current.success) return current.data;
+  const legacy = sharedFiltersSchema.safeParse(value);
+  return { filters: legacy.data ?? {} };
+}
 const contexts = new Map<string, Context>();
 setInterval(() => {
   const now = Date.now();
@@ -49,13 +66,18 @@ type Reply = {
   actions: AssistantAction[];
 };
 
-export async function answerAssistant(message: string, contextId: string | undefined, eventSlug: string | undefined, signal: AbortSignal): Promise<Reply> {
-  const old = contextId ? contexts.get(contextId) : undefined;
-  const previous = old && old.expires > Date.now() ? old : undefined;
-  const context: Omit<Context, "expires"> = { filters: previous?.filters ?? {}, eventSlug: eventSlug ?? previous?.eventSlug, awaitingEvent: previous?.awaitingEvent };
-  const answer = (text: string, suggestions: string[] = [], actions: AssistantAction[] = [], cards: Card[] = []): Reply => {
+type CatalogMatches = NonNullable<Awaited<ReturnType<typeof findCatalogEvents>>>;
+type PublicResolution = { context: PublicAssistantContext; reply: Omit<Reply, "contextId">; matches: CatalogMatches };
+
+export async function resolvePublicAssistant(
+  input: string | CatalogLocation, previous: PublicAssistantContext | undefined,
+  eventSlug: string | undefined, signal: AbortSignal, now = new Date(), db?: Prisma.TransactionClient,
+): Promise<PublicResolution> {
+  const message = typeof input === "string" ? input.trim().slice(0, 180) : "";
+  const context: PublicAssistantContext = { filters: previous?.filters ?? {}, eventSlug: eventSlug ?? previous?.eventSlug, awaitingEvent: previous?.awaitingEvent };
+  const answer = (text: string, suggestions: string[] = [], actions: AssistantAction[] = [], cards: Card[] = [], matches: CatalogMatches = []): PublicResolution => {
     signal.throwIfAborted();
-    return { contextId: remember(contextId, context), faqVersion: assistantFaqVersion, text, suggestions, actions, cards };
+    return { context, reply: { faqVersion: assistantFaqVersion, text, suggestions, actions, cards }, matches };
   };
 
   if (refund.test(message)) {
@@ -88,7 +110,12 @@ export async function answerAssistant(message: string, contextId: string | undef
   }
 
   let filters: Filters;
-  if (context.awaitingEvent && !contextualQuestion) {
+  if (typeof input !== "string") {
+    filters = { ...interpretCatalogMessage(input, context.filters, now), tableOnly: context.filters.tableOnly, ticketName: context.filters.ticketName, keyword: context.filters.keyword };
+    context.filters = filters;
+    context.eventSlug = undefined;
+    context.awaitingEvent = false;
+  } else if (context.awaitingEvent && !contextualQuestion) {
     filters = { title: message.trim() };
     context.awaitingEvent = false;
     context.filters = filters;
@@ -101,7 +128,7 @@ export async function answerAssistant(message: string, contextId: string | undef
     if (asksTable) input = input.replace(/\b(?:qu[eé] eventos (?:tienen|hay con)|eventos con|hay|busco|quiero|tienen)\s+(?=mesas?\b)/i, "").replace(/\bmesas?\s*(?:vip)?\b/i, "eventos").trim();
     const fresh = explicitSearch.test(message) && !context.filters.awaitingLocation && /\ben\s+/i.test(message);
     const prior = fresh ? {} : context.filters;
-    filters = { ...interpretCatalogMessage(input, prior, new Date()) };
+    filters = { ...interpretCatalogMessage(input, prior, now) };
     if (!fresh) {
       filters.tableOnly = prior.tableOnly;
       filters.ticketName = prior.ticketName;
@@ -126,7 +153,7 @@ export async function answerAssistant(message: string, contextId: string | undef
   }
   if (filters.awaitingLocation) return answer("¿En qué ciudad o barrio quieres buscar?", ["Guayaquil", "Quito", "Cuenca"]);
 
-  const results = await findCatalogEvents({ ...filters, ...(contextualQuestion && !explicitSearch.test(message) ? { eventSlug: context.eventSlug } : {}) }, new Date(), { maxPages: 10, signal });
+  const results = await findCatalogEvents({ ...filters, ...(contextualQuestion && !explicitSearch.test(message) ? { eventSlug: context.eventSlug } : {}) }, now, { maxPages: 10, signal, db });
   if (!results) return answer("El precio final no está disponible en este momento. Puedes revisar los eventos y su cotización en el sitio.", [], [explore]);
   if (!results.length) return answer("No encontré eventos próximos con disponibilidad para esos filtros. Prueba otra ciudad, fecha o presupuesto.", ["Nueva búsqueda", "Eventos en Guayaquil"], [explore]);
 
@@ -134,15 +161,15 @@ export async function answerAssistant(message: string, contextId: string | undef
   const selected = results[0];
   if (contextualQuestion && paymentQuestion.test(message) && results.length === 1) {
     const paid = selected.options.find(option => option.cents !== undefined && option.cents > 0);
-    if (!paid) return answer("Las opciones encontradas son gratuitas o su precio aún no está disponible. Revisa las condiciones en el detalle.", [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }]);
+    if (!paid) return answer("Las opciones encontradas son gratuitas o su precio aún no está disponible. Revisa las condiciones en el detalle.", [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }], [], results);
     try {
-      const quote = await quotePayment([{ eventId: selected.id, eventTicketTypeId: paid.id, quantity: 1 }]);
+      const quote = await quotePayment([{ eventId: selected.id, eventTicketTypeId: paid.id, quantity: 1 }], db);
       return answer(quote.smartPayAvailable
         ? "Este evento permite PayPhone y transferencia bancaria SmartPay. Revisa la cotización y el método disponible al continuar."
         : "Este evento permite PayPhone. SmartPay no está disponible en la cotización actual.",
-      [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }]);
+      [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }], [], results);
     } catch {
-      return answer("No pude comprobar los métodos ahora. Revisa las opciones vigentes en el detalle y checkout.", [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }]);
+      return answer("No pude comprobar los métodos ahora. Revisa las opciones vigentes en el detalle y checkout.", [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }], [], results);
     }
   }
 
@@ -155,5 +182,12 @@ export async function answerAssistant(message: string, contextId: string | undef
       capacity: option.capacity, location: option.location, isTable: option.isTable,
     })),
   }));
-  return answer(results.length === 1 ? "Encontré esta opción disponible." : "Encontré estas opciones disponibles.", ["Nueva búsqueda", "Eventos este fin de semana"], [], cards);
+  return answer(results.length === 1 ? "Encontré esta opción disponible." : "Encontré estas opciones disponibles.", ["Nueva búsqueda", "Eventos este fin de semana"], [], cards, results);
+}
+
+export async function answerAssistant(message: string, contextId: string | undefined, eventSlug: string | undefined, signal: AbortSignal): Promise<Reply> {
+  const old = contextId ? contexts.get(contextId) : undefined;
+  const previous = old && old.expires > Date.now() ? old : undefined;
+  const result = await resolvePublicAssistant(message, previous, eventSlug, signal);
+  return { ...result.reply, contextId: remember(contextId, result.context) };
 }

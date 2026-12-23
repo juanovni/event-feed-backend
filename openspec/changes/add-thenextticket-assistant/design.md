@@ -51,3 +51,7 @@ El contrato de consulta pública es `POST /api/assistant/messages`, con `message
 ## Implementación de fase 2
 
 `POST /api/assistant/private/messages` aplica autenticación, existencia del usuario y propiedad en cada consulta de compras y accesos. El resumen de órdenes reutiliza la presentación de recuperación y la lectura de admisión reutiliza vigencia y ventanas efectivas, sin generar pases. El DTO omite datos sensibles y usa `Cache-Control: no-store`; el contexto privado no se persiste. Los UUID ajenos e inexistentes reciben la misma respuesta sin datos. Las pruebas de dos compradores, organizador, administrador, sesión caducada y ausencia de efectos se documentan en `qa-phase-2.md`.
+
+## Implementación de fase 3
+
+`resolvePublicAssistant` centraliza intenciones públicas, FAQ y catálogo; la web guarda contexto efímero en memoria y WhatsApp usa el contexto TTL de PostgreSQL por hash de remitente, compatible con filtros planos previos. El adaptador conserva enlaces atribuidos, plantillas y consentimiento. Las operaciones privadas continúan en el contrato web autenticado. La recuperación de inbox distingue claim sin manejo iniciado de manejo con entrega potencialmente ambigua mediante dos campos aditivos; solo el primero se reencola. El orden por remitente, la cuota y los payloads reducidos preservan contexto y limitan repetición. Ver `qa-phase-3.md` para migración y evidencias.

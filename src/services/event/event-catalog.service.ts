@@ -43,7 +43,7 @@ function tableDetails(ticket: CatalogEvent["eventTicketTypes"][number]) {
 
 export class CatalogSearchLimitError extends Error {}
 
-export async function findCatalogEvents(filters: CatalogFilters, now: Date, limits?: { maxPages: number; signal?: AbortSignal }) {
+export async function findCatalogEvents(filters: CatalogFilters, now: Date, limits?: { maxPages: number; signal?: AbortSignal; db?: Prisma.TransactionClient }) {
   const taxRate = ticketTaxRateFromConfig();
   const payableInUsd = process.env.PAYPHONE_CURRENCY === "USD" && taxRate !== undefined;
   if (filters.maxPriceCents !== undefined && !payableInUsd) return null;
@@ -87,7 +87,7 @@ export async function findCatalogEvents(filters: CatalogFilters, now: Date, limi
   while (true) {
     if (limits?.signal?.aborted || (limits && pages >= limits.maxPages)) throw new CatalogSearchLimitError();
     pages++;
-    const events: CatalogEvent[] = await prisma.event.findMany({
+    const events: CatalogEvent[] = await (limits?.db ?? prisma).event.findMany({
       where, select: catalogSelect, orderBy: [{ eventDate: "asc" }, { id: "asc" }],
       take: pageSize, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
