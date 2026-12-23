@@ -1,23 +1,24 @@
 ## 1. Fundaciones
 
 - [x] Reconfirmar diferencias de precio, stock, archivo histórico, filtros y búsqueda actual sobre main.
-- [ ] Acordar FAQ aprobadas y contratos de consulta con frontend antes de la fase pública. El contrato de precio `salePriceCents` ya quedó validado.
+- [x] Definir FAQ v1 y contrato público de consulta con frontend según alcance aprobado. El contrato de precio `salePriceCents` quedó validado en fase 0.
 - [x] Reutilizar búsqueda del módulo de eventos y regla canónica de precio del checkout; validar límites y paginación.
 - [x] Probar paridad de precios históricos/unificados y disponibilidad con cotización backend en QA. Evidencia: `qa-phase-0.md`.
 
 ## 2. Servicio público
 
-- [ ] Incorporar router determinista, contexto efímero, DTO y validaciones de filtros; limitar tiempo, longitud y frecuencia.
-- [ ] Reutilizar reglas existentes de búsqueda y resultados públicos de eventos, mesas y métodos elegibles.
-- [ ] Integrar FAQ versionadas, aclaraciones y fallback a enlaces permitidos.
-- [ ] Probar casos positivos, sin resultados, fecha, ciudad, presupuesto, edad/condición no disponible.
+- [x] Incorporar router determinista, contexto efímero, DTO y validaciones de filtros; limitar tiempo, longitud y frecuencia.
+- [x] Reutilizar reglas existentes de búsqueda y resultados públicos de eventos, mesas y métodos elegibles.
+- [x] Integrar FAQ versionadas, aclaraciones y fallback a enlaces permitidos.
+- [x] Probar casos positivos, sin resultados, fecha, ciudad, presupuesto, edad/condición no disponible.
 
 ## 3. Incremento privado
 
-- [ ] Adaptar recuperación de pagos y tickets a proyecciones privadas de solo lectura.
-- [ ] Aplicar autenticación y propiedad, rechazar sesiones caducadas, actor ajeno y roles no permitidos.
-- [ ] Validar que no se expongan QR, credenciales, referencias o datos bancarios; impedir herramientas mutantes.
-- [ ] Definir orientación a soporte y política de retención/consentimiento.
+- [x] Adaptar recuperación de pagos y tickets a proyecciones privadas de solo lectura.
+- [x] Aplicar autenticación y propiedad, rechazar sesiones caducadas, actor ajeno y roles no permitidos.
+- [x] Validar que no se expongan QR, credenciales, referencias o datos bancarios; impedir herramientas mutantes.
+- [x] Definir orientación vía FAQ, política de contexto privado sin persistencia y consentimiento para analítica agregada.
+- [ ] Definir soporte humano operativo y su destino antes de activar handoff.
 
 ## 4. Canal WhatsApp (fase posterior)
 
@@ -28,7 +29,9 @@
 
 ## 5. QA y lanzamiento gradual
 
-- [ ] Ejecutar pruebas de integración y seguridad multiusuario con datos ficticios en QA aislado.
+- [x] Ejecutar pruebas de integración pública, límites y protección de datos con datos ficticios en QA aislado.
+- [x] Ejecutar pruebas de autorización multiusuario, IDOR/BOLA, token caducado, campos arbitrarios y lectura sin mutaciones. Evidencias: `qa-phase-2.md`.
 - [ ] Medir tasa de resultados correctos, latencia y degradación; verificar checkout y canje bajo carga independiente.
-- [ ] Documentar evidencias y criterios de aceptación antes de habilitar flag.
+- [x] Documentar evidencias de la fase pública en `qa-phase-1.md`; flag opt-in.
+- [ ] Validar criterios de aceptación del piloto productivo antes de habilitarlo.
 - [ ] Evaluar IA pública de forma separada tras medir demanda y validar presupuesto y política de datos.

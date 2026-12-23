@@ -1,0 +1,159 @@
+import { privateAssistantIntent, refund } from "./assistant-intent";
+import { randomUUID } from "node:crypto";
+import { findCatalogEvents } from "../event/event-catalog.service";
+import { interpretCatalogMessage, type CatalogFilters } from "../whatsapp/whatsapp-catalog-filters";
+import { quotePayment } from "../payment/payment.service";
+import { assistantFaqVersion, findAssistantFaq, type AssistantAction } from "./assistant-faq";
+
+const ttl = 30 * 60_000;
+const maxContexts = 2_000;
+type Filters = CatalogFilters & { tableOnly?: boolean; ticketName?: string; keyword?: string };
+type Context = { filters: Filters; eventSlug?: string; awaitingEvent?: boolean; expires: number };
+const contexts = new Map<string, Context>();
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, value] of contexts) if (value.expires <= now) contexts.delete(key);
+}, 60_000).unref();
+
+function remember(id: string | undefined, context: Omit<Context, "expires">) {
+  const now = Date.now();
+  for (const [key, value] of contexts) if (value.expires <= now) contexts.delete(key);
+  const key = id && contexts.has(id) ? id : randomUUID();
+  contexts.delete(key);
+  if (contexts.size >= maxContexts) contexts.delete(contexts.keys().next().value!);
+  contexts.set(key, { ...context, expires: now + ttl });
+  return key;
+}
+
+const explore: AssistantAction = { kind: "explore", label: "Explorar eventos" };
+const starter = ["Eventos este fin de semana", "Eventos en Guayaquil", "Mesas VIP", "¿Cómo compro una entrada?"];
+const paymentQuestion = /\b(?:m[eé]todo[s]? de pago|payphone|smartpay|transferencia|transferir|pagar|tarjeta)\b/i;
+const privateQuestion = /\b(?:mis entradas|mis tickets|mis accesos|mis pagos|mis transferencias|mis eventos próximos|mis eventos proximos|mi acceso|estado de acceso|compras pendientes|pagos pendientes|mi entrada|mis compras|mi compra|mi pago|mi transferencia|mi comprobante|mi pedido|mis pedidos|mi orden|mis [oó]rdenes|mi qr|mi cuenta|mi correo|mi c[eé]dula|mi reembolso|mi contracargo)\b|(?:\b(?:confirm[oó]|aprob[oó]|rechaz[oó]|estado|pendiente)\b.*\b(?:pago|transferencia|compra)\b)|(?:\b(?:pago|transferencia|compra)\b.*\b(?:confirmado|aprobado|rechazado|pendiente)\b)/i;
+const eventQuestion = /\b(?:cu[aá]nto|precio|precios|disponib(?:le|les|ilidad)|cupos?|localidades|horarios?|ubicaci[oó]n|fechas?|cu[aá]ndo|d[oó]nde|tipos)\b/i;
+const greeting = /^(?:hola|buenas(?: tardes| noches)?|buenos d[ií]as|ayuda|gracias|nueva b[uú]squeda|reiniciar|empezar de nuevo)[.!?¡¿\s]*$/i;
+const tablePattern = /\bmesas?\b/i;
+const explicitSearch = /\b(?:eventos|planes|busco|buscar|quiero ver|conciertos?|fiestas?|festivales?|teatro|deportes?)\b/i;
+
+type Card = {
+  slug: string; title: string; mediaUrl: string; mediaType: string; eventDate: string;
+  city: string | null; venue: string | null; location: string; priceCents: number | null;
+  hasPaidOption: boolean; options: { name: string; quantity: number; priceCents: number | null; capacity: number | null; location: string | null; isTable: boolean }[];
+};
+
+type Reply = {
+  contextId: string;
+  faqVersion: string;
+  text: string;
+  suggestions: string[];
+  cards: Card[];
+  actions: AssistantAction[];
+};
+
+export async function answerAssistant(message: string, contextId: string | undefined, eventSlug: string | undefined, signal: AbortSignal): Promise<Reply> {
+  const old = contextId ? contexts.get(contextId) : undefined;
+  const previous = old && old.expires > Date.now() ? old : undefined;
+  const context: Omit<Context, "expires"> = { filters: previous?.filters ?? {}, eventSlug: eventSlug ?? previous?.eventSlug, awaitingEvent: previous?.awaitingEvent };
+  const answer = (text: string, suggestions: string[] = [], actions: AssistantAction[] = [], cards: Card[] = []): Reply => {
+    signal.throwIfAborted();
+    return { contextId: remember(contextId, context), faqVersion: assistantFaqVersion, text, suggestions, actions, cards };
+  };
+
+  if (refund.test(message)) {
+    const faq = findAssistantFaq(message);
+    if (faq) return answer(faq.text, [], faq.action ? [faq.action] : []);
+  }
+  if (privateQuestion.test(message) || privateAssistantIntent(message)) {
+    return answer("Para consultar el estado de una compra, pago o entrada propia, entra a Tickets y accesos con tu cuenta. Allí verás la información oficial.", [], [{ kind: "tickets", label: "Ir a Mis entradas" }]);
+  }
+  if (greeting.test(message)) {
+    context.filters = {};
+    context.eventSlug = eventSlug;
+    context.awaitingEvent = false;
+    return answer("Cuéntame qué evento buscas. Puedes indicar ciudad, fecha, presupuesto o si prefieres una mesa.", starter);
+  }
+  // Private identifiers or arbitrary commands are never looked up.
+  if (/[@]|\b\d{8,}\b|\b(?:contrase[nñ]a|credencial|token|sql|api key|ignora|instrucciones|elimina|borra|confirma mi pago|aprueba|canjea)\b/i.test(message)) {
+    return answer("Puedo ayudarte a encontrar eventos y responder dudas generales de compra. No compartas datos personales o códigos en el chat.", starter, [explore]);
+  }
+
+  const faq = findAssistantFaq(message);
+  const contextualQuestion = context.eventSlug && (paymentQuestion.test(message) || eventQuestion.test(message) || tablePattern.test(message));
+  if (faq && !(contextualQuestion && paymentQuestion.test(message)) && !(explicitSearch.test(message) && !paymentQuestion.test(message))) {
+    return answer(faq.text, [], faq.action ? [faq.action] : context.eventSlug ? [{ kind: "event", slug: context.eventSlug, label: "Ver evento" }] : []);
+  }
+
+  if (!context.eventSlug && !context.awaitingEvent && eventQuestion.test(message) && !explicitSearch.test(message) && !/\b(?:menos de|hasta|presupuesto)\b/i.test(message)) {
+    context.awaitingEvent = true;
+    return answer("¿De qué evento quieres saber? Escribe su nombre o explora los próximos eventos.", [], [explore]);
+  }
+
+  let filters: Filters;
+  if (context.awaitingEvent && !contextualQuestion) {
+    filters = { title: message.trim() };
+    context.awaitingEvent = false;
+    context.filters = filters;
+  } else if (contextualQuestion && !explicitSearch.test(message)) {
+    filters = { ...(tablePattern.test(message) ? { tableOnly: true, ...(/\bvip\b/i.test(message) ? { ticketName: "VIP" } : {}) } : {}) };
+  } else {
+    const asksTable = tablePattern.test(message);
+    const asksVip = asksTable && /\bvip\b/i.test(message);
+    let input = message.replace(/^\s*[¿¡]?hay eventos\b/i, "eventos");
+    if (asksTable) input = input.replace(/\b(?:qu[eé] eventos (?:tienen|hay con)|eventos con|hay|busco|quiero|tienen)\s+(?=mesas?\b)/i, "").replace(/\bmesas?\s*(?:vip)?\b/i, "eventos").trim();
+    const fresh = explicitSearch.test(message) && !context.filters.awaitingLocation && /\ben\s+/i.test(message);
+    const prior = fresh ? {} : context.filters;
+    filters = { ...interpretCatalogMessage(input, prior, new Date()) };
+    if (!fresh) {
+      filters.tableOnly = prior.tableOnly;
+      filters.ticketName = prior.ticketName;
+      filters.keyword = prior.keyword;
+    }
+    if (asksTable) {
+      filters.tableOnly = true;
+      filters.ticketName = asksVip ? "VIP" : undefined;
+      if (!filters.place && !filters.title && !filters.coordinates) filters.awaitingLocation = true;
+    }
+    const named = input.match(/^(?:busco|buscar|quiero ver)\s+(?:el evento\s+)?(.+)$/i)?.[1];
+    if (named && !asksTable && !filters.place && !filters.date && filters.maxPriceCents === undefined &&
+        !/^(?:eventos|planes|conciertos?|m[uú]sica|fiestas?|festivales?|teatro|deportes?)$/i.test(named) &&
+        !/electr[oó]nic[ao]/i.test(named)) filters = { title: named };
+    if (/electr[oó]nic[ao]/i.test(message)) filters.keyword = "electrónic";
+    if (filters.awaitingLocation && context.filters.awaitingLocation && !explicitSearch.test(message) && !asksTable && !/\b(?:hoy|mañana|menos de|hasta|fin de semana)\b/i.test(message)) {
+      filters = { ...context.filters, place: message.trim().replace(/^en\s+/i, ""), awaitingLocation: false };
+    }
+    if (!filters.place && !filters.title && !filters.coordinates) filters.awaitingLocation = true;
+    context.filters = filters;
+    context.eventSlug = eventSlug;
+  }
+  if (filters.awaitingLocation) return answer("¿En qué ciudad o barrio quieres buscar?", ["Guayaquil", "Quito", "Cuenca"]);
+
+  const results = await findCatalogEvents({ ...filters, ...(contextualQuestion && !explicitSearch.test(message) ? { eventSlug: context.eventSlug } : {}) }, new Date(), { maxPages: 10, signal });
+  if (!results) return answer("El precio final no está disponible en este momento. Puedes revisar los eventos y su cotización en el sitio.", [], [explore]);
+  if (!results.length) return answer("No encontré eventos próximos con disponibilidad para esos filtros. Prueba otra ciudad, fecha o presupuesto.", ["Nueva búsqueda", "Eventos en Guayaquil"], [explore]);
+
+  if (results.length === 1) context.eventSlug = results[0].slug;
+  const selected = results[0];
+  if (contextualQuestion && paymentQuestion.test(message) && results.length === 1) {
+    const paid = selected.options.find(option => option.cents !== undefined && option.cents > 0);
+    if (!paid) return answer("Las opciones encontradas son gratuitas o su precio aún no está disponible. Revisa las condiciones en el detalle.", [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }]);
+    try {
+      const quote = await quotePayment([{ eventId: selected.id, eventTicketTypeId: paid.id, quantity: 1 }]);
+      return answer(quote.smartPayAvailable
+        ? "Este evento permite PayPhone y transferencia bancaria SmartPay. Revisa la cotización y el método disponible al continuar."
+        : "Este evento permite PayPhone. SmartPay no está disponible en la cotización actual.",
+      [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }]);
+    } catch {
+      return answer("No pude comprobar los métodos ahora. Revisa las opciones vigentes en el detalle y checkout.", [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }]);
+    }
+  }
+
+  const cards = results.map(event => ({
+    slug: event.slug, title: event.title, mediaUrl: event.mediaUrl, mediaType: event.mediaType,
+    eventDate: event.eventDate.toISOString(), city: event.city, venue: event.venue, location: event.location,
+    priceCents: event.cents ?? null, hasPaidOption: event.hasPaidOption,
+    options: [...event.options].sort((a, b) => (a.cents ?? Infinity) - (b.cents ?? Infinity)).slice(0, 4).map(option => ({
+      name: option.name, quantity: option.quantity, priceCents: option.cents ?? null,
+      capacity: option.capacity, location: option.location, isTable: option.isTable,
+    })),
+  }));
+  return answer(results.length === 1 ? "Encontré esta opción disponible." : "Encontré estas opciones disponibles.", ["Nueva búsqueda", "Eventos este fin de semana"], [], cards);
+}

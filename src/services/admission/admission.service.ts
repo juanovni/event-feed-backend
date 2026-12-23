@@ -232,3 +232,81 @@ export async function scanHistory(actorId: string, eventId: string) {
     originalAt: originalScan?.createdAt,
   }));
 }
+
+const assistantEventFields = {
+  title: true, slug: true, eventDate: true, cost: true, ...admissionFields,
+  eventTicketTypes: { select: { price: true } },
+} as const;
+
+type ReadPass = { redeemedAt: Date | null; refundedAt: Date | null };
+
+function summarizeAccessUnits(
+  quantity: number, passes: ReadPass[],
+  event: Parameters<typeof passTiming>[0],
+  expiresAt: Date | null,
+  session?: Parameters<typeof passTiming>[2],
+) {
+  const timing = passTiming(event, expiresAt, session);
+  const counts = { available: 0, redeemed: 0, refunded: 0, expired: 0, too_early: 0, window_closed: 0, not_issued: Math.max(0, quantity - passes.length) };
+  for (const pass of passes) {
+    const status = pass.refundedAt ? "refunded" : pass.redeemedAt ? "redeemed" : timing.admissionStatus ?? "available";
+    counts[status]++;
+  }
+  return { quantity, counts, expiresAt: timing.expiresAt?.toISOString() ?? null,
+    opensAt: timing.opensAt?.toISOString() ?? null, closesAt: timing.closesAt?.toISOString() ?? null,
+    timeZone: timing.timeZone, sessionName: timing.sessionName };
+}
+
+export async function getAssistantAccesses(userId: string, filter: { resourceId?: string; upcoming?: boolean; eventSlug?: string }) {
+  const attendanceOnly = filter.resourceId?.startsWith("attendance-") ?? false;
+  const eventWhere: Prisma.EventWhereInput = {
+    ...(filter.upcoming ? { eventDate: { gt: new Date() } } : {}),
+    ...(filter.eventSlug ? { slug: filter.eventSlug } : {}),
+  };
+  const ticketWhere: Prisma.TicketWhereInput = {
+    userId, isPaid: true,
+    ...(filter.resourceId ? { id: filter.resourceId } : {}),
+    ...(filter.upcoming || filter.eventSlug ? { TicketItem: { some: { event: eventWhere } } } : {}),
+  };
+  const [tickets, attendances] = await Promise.all([
+    attendanceOnly ? [] : prisma.ticket.findMany({
+      where: ticketWhere,
+      select: {
+        id: true, createdAt: true,
+        TicketItem: { where: { event: eventWhere }, orderBy: { id: "asc" }, select: {
+          quantity: true, admissionExpiresAt: true, event: { select: assistantEventFields },
+          admissionSession: { select: { name: true, opensAt: true, closesAt: true } },
+          passes: { where: { userId }, select: { redeemedAt: true, refundedAt: true } },
+        } },
+      },
+      take: 6, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    }),
+    filter.resourceId && !attendanceOnly ? [] : prisma.eventAttendance.findMany({
+      where: {
+        userId, ...(attendanceOnly ? { eventId: filter.resourceId!.slice("attendance-".length) } : {}),
+        event: eventWhere,
+      },
+      select: {
+        eventId: true, createdAt: true, admissionExpiresAt: true,
+        event: { select: assistantEventFields },
+        pass: { select: { userId: true, redeemedAt: true, refundedAt: true } },
+      },
+      take: 6, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    }),
+  ]);
+  const accesses = [
+    ...tickets.flatMap(ticket => ticket.TicketItem.map(item => ({
+      kind: "access" as const, title: item.event.title, date: item.event.eventDate.toISOString(),
+      sortDate: ticket.createdAt,
+      ...summarizeAccessUnits(item.quantity, item.passes, item.event, item.admissionExpiresAt, item.admissionSession),
+      action: { kind: "ticket" as const, accessId: ticket.id, label: "Ver entrada" },
+    }))),
+    ...attendances.filter(attendance => hasFreeAdmission(attendance.event)).map(attendance => ({
+      kind: "access" as const, title: attendance.event.title, date: attendance.event.eventDate.toISOString(),
+      sortDate: attendance.createdAt,
+      ...summarizeAccessUnits(1, attendance.pass?.userId === userId ? [attendance.pass] : [], attendance.event, attendance.admissionExpiresAt),
+      action: { kind: "ticket" as const, accessId: "attendance-" + attendance.eventId, label: "Ver acceso" },
+    })),
+  ].sort((a, b) => +b.sortDate - +a.sortDate);
+  return { items: accesses.slice(0, 5).map(({ sortDate, ...item }) => item), more: accesses.length > 5 };
+}

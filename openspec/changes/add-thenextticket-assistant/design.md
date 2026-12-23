@@ -43,3 +43,11 @@ El asistente no interviene en el camino crítico del checkout/canje. Ante fallo 
 - Antes de desplegar búsqueda compartida, probar paridad de precio final histórico y unificado entre web y WhatsApp, stock y eventos vigentes.
 - Una interfaz nueva de lectura privada debe aprobar pruebas BOLA, token caducado y respuesta uniforme ante IDs ajenos.
 - La carga de catálogo requiere límites, índices existentes y planes de consulta revisados en QA. Evitar cache compartida con datos privados y no bloquear pagos/admisión.
+
+## Implementación de fase 1
+
+El contrato de consulta pública es `POST /api/assistant/messages`, con `message`, `contextId` efímero y `eventSlug` opcional, respuesta estructurada y FAQ v1. Se reutiliza `interpretCatalogMessage`, `findCatalogEvents`, `publishedTicketAmounts` y cotización de solo lectura de `quotePayment` para métodos elegibles, sin devolver el token de cotización ni datos privados. Las flags de piloto, límites, casos QA y la revisión de proxy antes de producción constan en `qa-phase-1.md`.
+
+## Implementación de fase 2
+
+`POST /api/assistant/private/messages` aplica autenticación, existencia del usuario y propiedad en cada consulta de compras y accesos. El resumen de órdenes reutiliza la presentación de recuperación y la lectura de admisión reutiliza vigencia y ventanas efectivas, sin generar pases. El DTO omite datos sensibles y usa `Cache-Control: no-store`; el contexto privado no se persiste. Los UUID ajenos e inexistentes reciben la misma respuesta sin datos. Las pruebas de dos compradores, organizador, administrador, sesión caducada y ausencia de efectos se documentan en `qa-phase-2.md`.

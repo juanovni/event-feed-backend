@@ -1,4 +1,5 @@
 import express from "express";
+import assistantRoutes from "./routes/assistant/assistant.routes";
 import cors from "cors";
 import "express-async-errors";
 
@@ -50,6 +51,7 @@ app.use(
 
 app.use("/api/whatsapp", whatsappRoutes);
 app.use("/api/smartpay", smartPayEmailRoutes);
+app.use("/api/assistant", assistantRoutes);
 app.use(express.json());
 app.use("/api/smartpay", smartPayRoutes);
 

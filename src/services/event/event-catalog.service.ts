@@ -8,6 +8,10 @@ type CatalogFilters = {
   title?: string; place?: string; category?: string[];
   date?: { from: string; until: string }; maxPriceCents?: number;
   coordinates?: CatalogLocation;
+  eventSlug?: string;
+  tableOnly?: boolean;
+  ticketName?: string;
+  keyword?: string;
 };
 
 function distanceKm(from: CatalogLocation, latitude: number, longitude: number) {
@@ -22,13 +26,24 @@ const catalogSelect = {
   id: true, slug: true, title: true, mediaType: true, mediaUrl: true, eventDate: true,
   city: true, venue: true, location: true, lat: true, log: true, currency: true,
   unifiedPricing: true, cost: true,
-  eventTicketTypes: { select: { id: true, price: true, quantity: true, validUntil: true } },
+  eventTicketTypes: { select: { id: true, name: true, price: true, quantity: true, validUntil: true, tableDetails: true } },
 } satisfies Prisma.EventSelect;
 
 type CatalogEvent = Prisma.EventGetPayload<{ select: typeof catalogSelect }>;
-type CatalogMatch = Omit<CatalogEvent, "eventTicketTypes" | "unifiedPricing"> & { cents: number | undefined; distance: number | undefined; hasPaidOption: boolean };
+type CatalogOption = { id: string; name: string; cents: number | undefined; quantity: number; capacity: number | null; location: string | null; isTable: boolean };
+type CatalogMatch = Omit<CatalogEvent, "eventTicketTypes" | "unifiedPricing"> & { cents: number | undefined; distance: number | undefined; hasPaidOption: boolean; options: CatalogOption[] };
 
-export async function findCatalogEvents(filters: CatalogFilters, now: Date) {
+function tableDetails(ticket: CatalogEvent["eventTicketTypes"][number]) {
+  const details = ticket.tableDetails;
+  const object = details && typeof details === "object" && !Array.isArray(details) ? details : null;
+  const capacity = object && typeof object.capacity === "number" && Number.isSafeInteger(object.capacity) && object.capacity > 0 ? object.capacity : null;
+  const location = object && typeof object.location === "string" ? object.location : null;
+  return { isTable: Boolean(object) || /\bmesas?\b/i.test(ticket.name), capacity, location };
+}
+
+export class CatalogSearchLimitError extends Error {}
+
+export async function findCatalogEvents(filters: CatalogFilters, now: Date, limits?: { maxPages: number; signal?: AbortSignal }) {
   const taxRate = ticketTaxRateFromConfig();
   const payableInUsd = process.env.PAYPHONE_CURRENCY === "USD" && taxRate !== undefined;
   if (filters.maxPriceCents !== undefined && !payableInUsd) return null;
@@ -38,6 +53,8 @@ export async function findCatalogEvents(filters: CatalogFilters, now: Date) {
   const coords = filters.coordinates;
   const contains = (value: string) => ({ contains: value, mode: "insensitive" } as const);
   const dateFrom = filters.date ? new Date(filters.date.from) : now;
+  const keyword = filters.keyword?.normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  const budget = filters.maxPriceCents;
   const activeTicket: Prisma.EventTicketTypeWhereInput = {
     quantity: { gt: 0 }, price: { gte: 0 },
     OR: [{ validUntil: null }, { validUntil: { gt: now } }],
@@ -48,6 +65,8 @@ export async function findCatalogEvents(filters: CatalogFilters, now: Date) {
     AND: [
       { OR: [{ eventTicketTypes: { some: activeTicket } }, { eventTicketTypes: { none: {} }, cost: 0 }] },
       ...(filters.title ? [{ title: contains(filters.title) }] : []),
+      ...(filters.eventSlug ? [{ slug: filters.eventSlug }] : []),
+      ...(filters.keyword ? [{ OR: [{ title: contains(filters.keyword) }, { description: contains(filters.keyword) }, { title: contains(keyword ?? filters.keyword) }, { description: contains(keyword ?? filters.keyword) }] }] : []),
       ...(filters.place ? [{ OR: [
         { city: contains(filters.place) }, { venue: contains(filters.place) },
         { location: contains(filters.place) }, { address: contains(filters.place) },
@@ -64,7 +83,10 @@ export async function findCatalogEvents(filters: CatalogFilters, now: Date) {
   const matches: CatalogMatch[] = [];
   const pageSize = 100;
   let cursor: string | undefined;
+  let pages = 0;
   while (true) {
+    if (limits?.signal?.aborted || (limits && pages >= limits.maxPages)) throw new CatalogSearchLimitError();
+    pages++;
     const events: CatalogEvent[] = await prisma.event.findMany({
       where, select: catalogSelect, orderBy: [{ eventDate: "asc" }, { id: "asc" }],
       take: pageSize, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -72,20 +94,28 @@ export async function findCatalogEvents(filters: CatalogFilters, now: Date) {
     for (const event of events) {
       const { eventTicketTypes, unifiedPricing, ...summary } = event;
       const pricing = readUnifiedPricing(unifiedPricing);
-      const freeAttendance = eventTicketTypes.length === 0 && event.cost === 0;
-      const available = eventTicketTypes.filter(ticket => isTicketOnSale(ticket, now));
-      const amounts = available.flatMap(ticket => {
-        if (!pricing && taxRate === undefined) return [];
-        const line = publishedTicketAmounts(ticket, pricing, 1, taxRate ?? 0);
-        return line ? [line.subtotal + line.tax] : [];
+      const freeAttendance = !filters.tableOnly && !filters.ticketName && eventTicketTypes.length === 0 && event.cost === 0;
+      const options = eventTicketTypes.flatMap(ticket => {
+        if (!isTicketOnSale(ticket, now)) return [];
+        const table = tableDetails(ticket);
+        if (filters.tableOnly && !table.isTable) return [];
+        if (filters.ticketName && !ticket.name.toLocaleLowerCase("es").includes(filters.ticketName.toLocaleLowerCase("es"))) return [];
+        const line = pricing || taxRate !== undefined ? publishedTicketAmounts(ticket, pricing, 1, taxRate ?? 0) : null;
+        if (pricing && !line) return [];
+        const cents = line && payableInUsd && (!pricing || pricing.currency === "USD") ? line.subtotal + line.tax : undefined;
+        return [{ id: ticket.id, name: ticket.name, quantity: ticket.quantity, cents, ...table }];
       });
-      if (!freeAttendance && (!available.length || (pricing && !amounts.length))) continue;
-      const cents = freeAttendance ? 0 : payableInUsd && (!pricing || pricing.currency === "USD") && amounts.length ? Math.min(...amounts) : undefined;
+      const amounts = options.flatMap(option => option.cents === undefined ? [] : [option.cents]);
+      if (!freeAttendance && !options.length) continue;
+      const cents = freeAttendance ? 0 : amounts.length ? Math.min(...amounts) : undefined;
       if (filters.maxPriceCents !== undefined && (cents === undefined || cents > filters.maxPriceCents)) continue;
       const distance = coords && event.lat !== null && event.log !== null
         ? distanceKm(coords, event.lat, event.log) : undefined;
       if (coords && (distance === undefined || distance > radiusKm)) continue;
-      matches.push({ ...summary, cents, distance, hasPaidOption: amounts.some(amount => amount > 0) });
+      matches.push({
+        ...summary, cents, distance, hasPaidOption: amounts.some(amount => amount > 0),
+        options: budget === undefined ? options : options.filter(option => option.cents !== undefined && option.cents <= budget),
+      });
       if (!coords && matches.length === 3) return matches;
       if (coords) {
         matches.sort((a, b) => a.distance! - b.distance!);
