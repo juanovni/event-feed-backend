@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import prisma from "../../prisma/client";
 import { CatalogSearchLimitError } from "../event/event-catalog.service";
-import { readPublicAssistantContext, resolvePublicAssistant } from "../assistant/assistant.service";
+import { preparePublicAssistantSearch, readPublicAssistantContext, resolvePublicAssistant } from "../assistant/assistant.service";
 import { issueWhatsAppCheckoutLinks } from "./whatsapp-checkout-link.service";
 import type { CatalogLocation } from "./whatsapp-catalog-filters";
 
@@ -23,6 +23,8 @@ const usd = new Intl.NumberFormat("es-EC", { style: "currency", currency: "USD" 
 const contextLifetimeMs = 30 * 60 * 1000;
 
 async function resolveWhatsAppConversation(sender: string, input: string | CatalogLocation, now: Date, signal: AbortSignal) {
+  const classification = process.env.ASSISTANT_AI_WHATSAPP_ENABLED === "true"
+    ? await preparePublicAssistantSearch(input, signal) : undefined;
   const contactHash = createHash("sha256").update(sender).digest("hex");
   return prisma.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${contactHash}))`;
@@ -30,7 +32,7 @@ async function resolveWhatsAppConversation(sender: string, input: string | Catal
       where: { contactHash, expiresAt: { gt: now } }, select: { filters: true },
     });
     const context = readPublicAssistantContext(current?.filters);
-    const result = await resolvePublicAssistant(input, context, undefined, signal, now, tx);
+    const result = await resolvePublicAssistant(input, context, undefined, signal, now, tx, classification);
     const expiresAt = new Date(Date.now() + contextLifetimeMs);
     const filters = JSON.parse(JSON.stringify(result.context));
     await tx.whatsAppCatalogContext.upsert({
@@ -46,7 +48,7 @@ export async function buildWhatsAppCatalogReply(
   input: string | CatalogLocation, appUrl: URL, inboundMessageId: string, sender: string,
 ) {
   const now = new Date();
-  const signal = AbortSignal.timeout(4_000);
+  const signal = AbortSignal.timeout(5_500);
   let result: Awaited<ReturnType<typeof resolveWhatsAppConversation>>;
   try {
     result = await resolveWhatsAppConversation(sender, input, now, signal);

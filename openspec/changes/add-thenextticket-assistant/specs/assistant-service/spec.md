@@ -88,3 +88,24 @@ El adaptador SHALL procesar en orden los mensajes de cada remitente, preservar d
 #### Scenario: Búsqueda fuera de límites
 - **WHEN** vence la ventana de atención, se excede la cuota por remitente o el motor alcanza el límite de búsqueda
 - **THEN** el sistema evita envíos fuera de ventana o respuestas repetidas y ofrece alternativa de catálogo cuando corresponde
+
+
+### Requirement: Clasificación selectiva de lenguaje público
+
+Con activación explícita, el servicio MAY clasificar expresiones ambiguas de descubrimiento público en una categoría permitida. El proveedor SHALL recibir solo expresiones del vocabulario autorizado y devolver una única llamada estructurada validada. El backend SHALL aplicar los filtros y mantener las reglas oficiales de FAQ, propiedad, pagos, disponibilidad y precios.
+
+#### Scenario: Búsqueda ambigua y aclaración
+- **WHEN** el visitante pregunta por algo para bailar cerca de él y gastar poco, con IA habilitada
+- **THEN** el clasificador sugiere una categoría; el servicio solicita ciudad y presupuesto faltantes y muestra opciones vigentes con precio oficial
+
+#### Scenario: Consulta privada o determinista
+- **WHEN** la consulta corresponde a FAQ, datos de compras o accesos, pagos, identificadores privados o una categoría explícita
+- **THEN** se conservan las rutas existentes y no se invoca al proveedor
+
+#### Scenario: Falla o límite del proveedor
+- **WHEN** el proveedor falla, excede el tiempo, devuelve una herramienta o argumento inválido o agota la cuota
+- **THEN** se utiliza el motor determinista y no se crean órdenes, pagos ni canjes
+
+#### Scenario: Activación gradual por canal
+- **WHEN** se habilita la clasificación general sin habilitar específicamente WhatsApp
+- **THEN** el canal WhatsApp conserva la búsqueda determinista existente; ambos canales pueden compartir el clasificador al habilitarlo explícitamente

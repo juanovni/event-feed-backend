@@ -41,7 +41,7 @@ const runMessage = (privateMode: boolean): express.RequestHandler => async (req,
   }
   if (running >= 8) return res.status(503).json({ message: "El asistente está ocupado. Puedes explorar los eventos." });
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4_000);
+  const timer = setTimeout(() => controller.abort(), 5_500);
   const onClose = () => { if (!res.writableEnded) controller.abort(); };
   res.on("close", onClose);
   let onAbort: () => void = () => {};

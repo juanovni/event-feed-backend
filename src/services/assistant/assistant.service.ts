@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
-import { privateAssistantIntent, refund } from "./assistant-intent";
+import { forbidden, privateAssistantIntent, refund, resourcePattern } from "./assistant-intent";
+import { classifyPublicSearch, type PublicSearchCategory } from "./assistant-ai.service";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { findCatalogEvents } from "../event/event-catalog.service";
@@ -13,7 +14,7 @@ const sharedFiltersSchema = catalogFiltersSchema.extend({
   tableOnly: z.boolean().optional(), ticketName: z.string().optional(), keyword: z.string().optional(),
 });
 const publicContextSchema = z.object({
-  filters: sharedFiltersSchema, eventSlug: z.string().optional(), awaitingEvent: z.boolean().optional(),
+  filters: sharedFiltersSchema, eventSlug: z.string().optional(), awaitingEvent: z.boolean().optional(), awaitingBudget: z.boolean().optional(),
 });
 type Filters = z.infer<typeof sharedFiltersSchema>;
 export type PublicAssistantContext = z.infer<typeof publicContextSchema>;
@@ -51,6 +52,20 @@ const greeting = /^(?:hola|buenas(?: tardes| noches)?|buenos d[ií]as|ayuda|grac
 const tablePattern = /\bmesas?\b/i;
 const explicitSearch = /\b(?:eventos|planes|busco|buscar|quiero ver|conciertos?|fiestas?|festivales?|teatro|deportes?)\b/i;
 
+const vagueBudget = /\b(?:barat[oa]s?|econ[oó]mic[oa]s?|sin gastar (?:mucho|tanto)|gastar poco|poco presupuesto)\b/iu;
+const unsafePublicSearch = /[@]|\b\d{8,}\b|\b(?:correo|c[eé]dula|tel[eé]fono|cuenta bancaria|comprobante|contracargo|reembolso|pago|ticket|qr)\b/i;
+
+export async function preparePublicAssistantSearch(input: string | CatalogLocation, signal: AbortSignal) {
+  if (typeof input !== "string" || input.length > 180 || greeting.test(input) || forbidden.test(input) ||
+      privateQuestion.test(input) || privateAssistantIntent(input) || refund.test(input) || resourcePattern.test(input) ||
+      unsafePublicSearch.test(input) || findAssistantFaq(input) || paymentQuestion.test(input) ||
+      eventQuestion.test(input) || tablePattern.test(input)) return;
+  // Actual categories and explicit event-name searches already have a deterministic route.
+  if (/^(?:busco|buscar|quiero ver)\s+(?!algo\b|planes\b|eventos\b)/iu.test(input.trim())) return;
+  if (interpretCatalogMessage(input, {}, new Date()).category) return;
+  return classifyPublicSearch(input, signal);
+}
+
 type Card = {
   slug: string; title: string; mediaUrl: string; mediaType: string; eventDate: string;
   city: string | null; venue: string | null; location: string; priceCents: number | null;
@@ -71,10 +86,10 @@ type PublicResolution = { context: PublicAssistantContext; reply: Omit<Reply, "c
 
 export async function resolvePublicAssistant(
   input: string | CatalogLocation, previous: PublicAssistantContext | undefined,
-  eventSlug: string | undefined, signal: AbortSignal, now = new Date(), db?: Prisma.TransactionClient,
+  eventSlug: string | undefined, signal: AbortSignal, now = new Date(), db?: Prisma.TransactionClient, classification?: PublicSearchCategory,
 ): Promise<PublicResolution> {
   const message = typeof input === "string" ? input.trim().slice(0, 180) : "";
-  const context: PublicAssistantContext = { filters: previous?.filters ?? {}, eventSlug: eventSlug ?? previous?.eventSlug, awaitingEvent: previous?.awaitingEvent };
+  const context: PublicAssistantContext = { filters: previous?.filters ?? {}, eventSlug: eventSlug ?? previous?.eventSlug, awaitingEvent: previous?.awaitingEvent, awaitingBudget: previous?.awaitingBudget };
   const answer = (text: string, suggestions: string[] = [], actions: AssistantAction[] = [], cards: Card[] = [], matches: CatalogMatches = []): PublicResolution => {
     signal.throwIfAborted();
     return { context, reply: { faqVersion: assistantFaqVersion, text, suggestions, actions, cards }, matches };
@@ -91,6 +106,7 @@ export async function resolvePublicAssistant(
     context.filters = {};
     context.eventSlug = eventSlug;
     context.awaitingEvent = false;
+    context.awaitingBudget = false;
     return answer("Cuéntame qué evento buscas. Puedes indicar ciudad, fecha, presupuesto o si prefieres una mesa.", starter);
   }
   // Private identifiers or arbitrary commands are never looked up.
@@ -115,6 +131,10 @@ export async function resolvePublicAssistant(
     context.filters = filters;
     context.eventSlug = undefined;
     context.awaitingEvent = false;
+  } else if (context.awaitingBudget && /^\$?\s*\d{1,6}(?:[.,]\d{1,2})?\s*(?:usd|d[oó]lares?)?$/iu.test(message)) {
+    filters = interpretCatalogMessage("hasta " + message, context.filters, now);
+    context.awaitingBudget = false;
+    context.filters = filters;
   } else if (context.awaitingEvent && !contextualQuestion) {
     filters = { title: message.trim() };
     context.awaitingEvent = false;
@@ -147,11 +167,25 @@ export async function resolvePublicAssistant(
     if (filters.awaitingLocation && context.filters.awaitingLocation && !explicitSearch.test(message) && !asksTable && !/\b(?:hoy|mañana|menos de|hasta|fin de semana)\b/i.test(message)) {
       filters = { ...context.filters, place: message.trim().replace(/^en\s+/i, ""), awaitingLocation: false };
     }
+    if (classification) {
+      const category = classification === "general" ? "eventos" : classification;
+      const normalized = message.replace(vagueBudget, "").replace(/\bfinde\b/giu, "fin de semana").replace(/\s+(?:y|con|para)\s*$/iu, "").trim();
+      const local = interpretCatalogMessage(category + " " + normalized, {}, now);
+      // Explicit price/date filters are parsed locally. The model cannot supply any monetary value.
+      filters = { ...prior, ...local, title: undefined, place: local.awaitingLocation && /\bcerca de m[ií]\b/iu.test(message) ? undefined : local.place ?? prior.place };
+      if (local.place || (local.awaitingLocation && /\bcerca de m[ií]\b/iu.test(message))) filters.coordinates = undefined;
+      if (!filters.place && !filters.coordinates) filters.awaitingLocation = true;
+      else filters.awaitingLocation = false;
+      if (vagueBudget.test(message) && filters.maxPriceCents === undefined) context.awaitingBudget = true;
+    }
     if (!filters.place && !filters.title && !filters.coordinates) filters.awaitingLocation = true;
+    if (filters.maxPriceCents !== undefined || (fresh && !classification)) context.awaitingBudget = false;
     context.filters = filters;
     context.eventSlug = eventSlug;
   }
   if (filters.awaitingLocation) return answer("¿En qué ciudad o barrio quieres buscar?", ["Guayaquil", "Quito", "Cuenca"]);
+
+  if (context.awaitingBudget) return answer("¿Cuál es tu presupuesto máximo por entrada?", ["$10", "$20", "$50"]);
 
   const results = await findCatalogEvents({ ...filters, ...(contextualQuestion && !explicitSearch.test(message) ? { eventSlug: context.eventSlug } : {}) }, now, { maxPages: 10, signal, db });
   if (!results) return answer("El precio final no está disponible en este momento. Puedes revisar los eventos y su cotización en el sitio.", [], [explore]);
@@ -188,6 +222,7 @@ export async function resolvePublicAssistant(
 export async function answerAssistant(message: string, contextId: string | undefined, eventSlug: string | undefined, signal: AbortSignal): Promise<Reply> {
   const old = contextId ? contexts.get(contextId) : undefined;
   const previous = old && old.expires > Date.now() ? old : undefined;
-  const result = await resolvePublicAssistant(message, previous, eventSlug, signal);
+  const classification = previous?.awaitingEvent || previous?.awaitingBudget ? undefined : await preparePublicAssistantSearch(message, signal);
+  const result = await resolvePublicAssistant(message, previous, eventSlug, signal, new Date(), undefined, classification);
   return { ...result.reply, contextId: remember(contextId, result.context) };
 }

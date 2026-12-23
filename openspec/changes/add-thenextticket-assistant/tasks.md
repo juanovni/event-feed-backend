@@ -34,6 +34,19 @@
 - [ ] Medir tasa de resultados correctos, latencia y degradación; verificar checkout y canje bajo carga independiente.
 - [x] Documentar evidencias de la fase pública en `qa-phase-1.md`; flag opt-in.
 - [ ] Validar criterios de aceptación del piloto productivo antes de habilitarlo.
-- [ ] Evaluar IA pública de forma separada tras medir demanda y validar presupuesto y política de datos.
+- [x] Implementar y validar la clasificación selectiva pública de fase 4 en QA simulado y con OpenAI real.
+- [ ] Medir demanda, costo y calidad con un piloto autorizado; validar política de datos y condiciones del canal antes de habilitar un proveedor real.
 
 Evidencias de paridad, webhook, consentimiento y recuperación en `qa-phase-3.md`. Migración de claims validada exclusivamente en QA.
+
+
+## 6. IA selectiva (fase 4)
+
+- [x] Incorporar clasificación opt-in de lenguaje público ambiguo con función estricta y argumentos validados.
+- [x] Minimizar los datos enviados al proveedor mediante vocabulario permitido; mantener FAQ, consultas privadas y operaciones financieras deterministas.
+- [x] Solicitar aclaraciones de ciudad y presupuesto, preservando el cálculo oficial de precio y stock.
+- [x] Compartir el motor con WhatsApp, con activación independiente y llamada fuera de la transacción de contexto.
+- [x] Limitar timeout, concurrencia, cuota diaria por proceso y tokens de salida; registrar métricas agregadas y degradar al motor existente.
+- [x] Ejecutar pruebas con proveedor simulado y base aislada. Evidencias: `qa-phase-4.md`.
+
+- [x] Corregir tiempo de espera y clasificación regional, evaluar GPT-6 Luna, repetir R401–R410 con OpenAI real y medir tokens y latencia. Resultado 10/10 y regresión simulada 11/11; evidencias en `qa-phase-4.md`.
