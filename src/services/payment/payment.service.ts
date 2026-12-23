@@ -11,13 +11,13 @@ import { calculatePromoterCommission } from "./promoter-commission";
 import { consumeWhatsAppCheckoutVerification, WhatsAppCheckoutVerificationRequired } from "../whatsapp/whatsapp-checkout-verification.service";
 import { automaticWhatsAppConfirmationEnabled, resolveWhatsAppPurchaseConsent } from "../whatsapp/whatsapp-chat-consent.service";
 import { resolveTicketPurchaseChannel } from "../whatsapp/whatsapp-checkout-link.service";
-import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
+import { calculateTicketLineAmounts, isTicketOnSale } from "../ticket/ticket-line-amounts";
 
 import {
   findExistingPreparation, PaymentPreparationConflict, preparationDigest, reusePreparation,
 } from "./payment-preparation.service";
 
-import { issueUnifiedQuote, processingCost, readUnifiedPricing, unifiedAmounts, validUnifiedQuote } from "./unified-pricing.service";
+import { issueUnifiedQuote, processingCost, publishedTicketAmounts, readUnifiedPricing, unifiedAmounts, validUnifiedQuote } from "./unified-pricing.service";
 
 class PayPhonePreparationRejected extends Error {}
 
@@ -98,18 +98,16 @@ export async function quotePayment(items: PurchaseItem[]) {
     include: { event: true },
   });
   const pricing = readUnifiedPricing(types[0]?.event.unifiedPricing ?? null);
+  const now = new Date();
   const lines = items.map(item => {
     const type = types.find(entry => entry.id === item.eventTicketTypeId);
-    if (!type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" || type.event.eventDate <= new Date() ||
-        (type.validUntil && type.validUntil < new Date()) || type.quantity < item.quantity ||
-        !Number.isFinite(type.price) || type.price < 0) {
+    if (!type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" ||
+        type.event.pastEventArchive || type.event.eventDate <= now || !isTicketOnSale(type, now, item.quantity)) {
       throw new Error("Una entrada no está disponible.");
     }
-    const unit = pricing?.units.find(entry => entry.id === type.id);
-    if (pricing && !unit) throw new Error("La entrada no tiene un precio publicado.");
-    const { subtotal, tax } = unit
-      ? { subtotal: (unit.total - unit.tax) * item.quantity, tax: unit.tax * item.quantity }
-      : calculateTicketLineAmounts(type.price, item.quantity, config.taxRate);
+    const amounts = publishedTicketAmounts(type, pricing, item.quantity, config.taxRate);
+    if (!amounts) throw new Error("La entrada no tiene un precio publicado.");
+    const { subtotal, tax } = amounts;
     return { name: type.name, quantity: item.quantity, amount: subtotal, tax };
   });
   const subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
@@ -198,8 +196,9 @@ export async function preparePayment(userId: string, items: PurchaseItem[], expe
     let eligibleQuantity = 0;
     for (const item of [...items].sort((a, b) => a.eventTicketTypeId.localeCompare(b.eventTicketTypeId))) {
       const type = types.find(entry => entry.id === item.eventTicketTypeId);
-      if (!type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" || type.event.eventDate <= new Date() ||
-          (type.validUntil && type.validUntil < new Date()) || !Number.isFinite(type.price) || type.price < 0) {
+      if (!type || type.eventId !== item.eventId || type.event.publicationStatus !== "published" || type.event.pastEventArchive ||
+          type.event.eventDate <= new Date() || (type.validUntil && type.validUntil <= new Date()) ||
+          !Number.isFinite(type.price) || type.price < 0) {
         throw new Error("Una entrada no está disponible.");
       }
       const updated = await tx.eventTicketType.updateMany({

@@ -1,3 +1,4 @@
+import { withCatalogTicketPrice } from "../ticket/ticket-line-amounts";
 import { lockActiveSmartPayConnection, SmartPayConnectionUnavailable } from "../smartpay/smartpay-connection";
 import prisma from "../../prisma/client";
 import { CreateEventInput } from "../../dtos/event/create-event.dto";
@@ -31,6 +32,7 @@ export const getEvents = async (authUserId?: string, isFollowing?: boolean) => {
       lat: true,
       log: true,
       eventDate: true,
+      pastEventArchive: true,
       endDate: true,
       slug: true,
       category: {
@@ -120,6 +122,7 @@ export const getEvents = async (authUserId?: string, isFollowing?: boolean) => {
   // Eventos
   const eventsWithUserData = events.map(event => ({
     ...event,
+    eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice),
     mediaUrl: event.EventImage[0]?.url || event.mediaUrl,
     category: event.category,
     isFollowing: followingIds.has(event.user.id),
@@ -217,6 +220,7 @@ export const getEventBySlug = async (slug: string, authUserId?: string) => {
       lat: true,
       log: true,
       eventDate: true,
+      pastEventArchive: true,
       endDate: true,
       category: {
         select: {
@@ -259,6 +263,7 @@ export const getEventBySlug = async (slug: string, authUserId?: string) => {
   if (!authUserId) {
     return {
       ...event,
+      eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice),
       mediaUrl: event.EventImage[0]?.url || event.mediaUrl,
       category: event.category?.name,
       isFollowing: false,
@@ -313,6 +318,7 @@ export const getEventBySlug = async (slug: string, authUserId?: string) => {
 
   return {
     ...event,
+    eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice),
     mediaUrl: event.EventImage[0]?.url || event.mediaUrl,
     category: event.category?.name,
     isFollowing: !!isFollowing,
@@ -353,6 +359,7 @@ export const getEventById = async (eventId: string, authUserId?: string) => {
       lat: true,
       log: true,
       eventDate: true,
+      pastEventArchive: true,
       endDate: true,
       category: {
         select: {
@@ -393,6 +400,7 @@ export const getEventById = async (eventId: string, authUserId?: string) => {
   if (!authUserId) {
     return {
       ...event,
+      eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice),
       mediaUrl: event.EventImage[0]?.url || event.mediaUrl,
       category: event.category?.name,
       isFollowing: false,
@@ -447,6 +455,7 @@ export const getEventById = async (eventId: string, authUserId?: string) => {
 
   return {
     ...event,
+    eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice),
     mediaUrl: event.EventImage[0]?.url || event.mediaUrl,
     category: event.category?.name,
     isFollowing: !!isFollowing,
@@ -486,6 +495,7 @@ export const getEventsByUserId = async (userId: string, authUserId?: string) => 
       lat: true,
       log: true,
       eventDate: true,
+      pastEventArchive: true,
       endDate: true,
       category: {
         select: {
@@ -523,6 +533,7 @@ export const getEventsByUserId = async (userId: string, authUserId?: string) => 
   if (!authUserId) {
     return events.map(event => ({
       ...event,
+      eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice),
       mediaUrl: event.EventImage[0]?.url || event.mediaUrl,
       category: event.category?.name,
     }));
@@ -590,6 +601,7 @@ export const getEventsByUserId = async (userId: string, authUserId?: string) => 
 
   return events.map(event => ({
     ...event,
+    eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice),
     mediaUrl: event.EventImage[0]?.url || event.mediaUrl,
     category: event.category?.name,
     isFollowing,

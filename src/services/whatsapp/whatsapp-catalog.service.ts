@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
-import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
+import { findCatalogEvents } from "../event/event-catalog.service";
 import { issueWhatsAppCheckoutLinks } from "./whatsapp-checkout-link.service";
 import {
   catalogFiltersSchema, interpretCatalogMessage,
-  type CatalogFilters, type CatalogLocation,
+  type CatalogLocation,
 } from "./whatsapp-catalog-filters";
 
 const eventDateFormat = new Intl.DateTimeFormat("es-EC", {
@@ -25,14 +24,6 @@ const carouselDateFormat = new Intl.DateTimeFormat("es-EC", {
 const usd = new Intl.NumberFormat("es-EC", { style: "currency", currency: "USD" });
 const contextLifetimeMs = 30 * 60 * 1000;
 
-function distanceKm(from: CatalogLocation, latitude: number, longitude: number) {
-  const radians = (value: number) => value * Math.PI / 180;
-  const a = Math.sin(radians(latitude - from.latitude) / 2) ** 2
-    + Math.cos(radians(from.latitude)) * Math.cos(radians(latitude))
-      * Math.sin(radians(longitude - from.longitude) / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.sqrt(Math.min(1, a)));
-}
-
 function storeFilters(sender: string, input: string | CatalogLocation, now: Date) {
   const contactHash = createHash("sha256").update(sender).digest("hex");
   return prisma.$transaction(async tx => {
@@ -50,63 +41,6 @@ function storeFilters(sender: string, input: string | CatalogLocation, now: Date
     });
     return filters;
   });
-}
-
-async function findCatalogEvents(filters: CatalogFilters, now: Date) {
-  const configuredTax = Number(process.env.TICKET_TAX_RATE);
-  const taxRate = process.env.TICKET_TAX_RATE && Number.isFinite(configuredTax) && configuredTax >= 0 && configuredTax <= 1 ? configuredTax : undefined;
-  const payableInUsd = process.env.PAYPHONE_CURRENCY === "USD" && taxRate !== undefined;
-  if (filters.maxPriceCents !== undefined && !payableInUsd) return null;
-
-  const radius = Number(process.env.WHATSAPP_SEARCH_RADIUS_KM);
-  const radiusKm = Number.isFinite(radius) && radius > 0 && radius <= 100 ? radius : 10;
-  const coords = filters.coordinates;
-  const lowestLatitude = coords ? Math.max(-90, coords.latitude - radiusKm / 110) : undefined;
-  const highestLatitude = coords ? Math.min(90, coords.latitude + radiusKm / 110) : undefined;
-  const contains = (value: string) => ({ contains: value, mode: "insensitive" } as const);
-  const dateFrom = filters.date ? new Date(filters.date.from) : now;
-  const activeTicket: Prisma.EventTicketTypeWhereInput = {
-    quantity: { gt: 0 },
-    price: { gte: 0, ...(filters.maxPriceCents !== undefined ? { lt: (filters.maxPriceCents + 1) / 100 } : {}) },
-    OR: [{ validUntil: null }, { validUntil: { gt: now } }],
-  };
-  const events = await prisma.event.findMany({
-    where: {
-      publicationStatus: "published",
-      eventDate: { gt: now, gte: dateFrom, ...(filters.date ? { lt: new Date(filters.date.until) } : {}) },
-      ...(filters.title ? { title: contains(filters.title) } : {}),
-      ...(filters.place ? { OR: [
-        { city: contains(filters.place) }, { venue: contains(filters.place) },
-        { location: contains(filters.place) }, { address: contains(filters.place) },
-      ] } : {}),
-      ...(filters.category ? { category: { OR: filters.category.map(term => ({ name: contains(term) })) } } : {}),
-      ...(coords ? {
-        lat: { gte: lowestLatitude, lte: highestLatitude }, log: { not: null },
-        NOT: { lat: 0, log: 0 },
-      } : {}),
-      eventTicketTypes: { some: activeTicket },
-    },
-    select: {
-      id: true, slug: true, title: true, mediaType: true, mediaUrl: true, eventDate: true, city: true, venue: true, location: true, lat: true, log: true,
-      eventTicketTypes: { where: activeTicket, orderBy: { price: "asc" }, take: 1, select: { price: true } },
-    },
-    orderBy: [{ eventDate: "asc" }, { id: "asc" }],
-    ...(!coords && filters.maxPriceCents === undefined ? { take: 3 } : {}),
-  });
-
-  const matches = events.flatMap(event => {
-    const price = event.eventTicketTypes[0]?.price;
-    if (price === undefined) return [];
-    const amount = payableInUsd ? calculateTicketLineAmounts(price, 1, taxRate) : undefined;
-    const cents = amount ? amount.subtotal + amount.tax : undefined;
-    if (filters.maxPriceCents !== undefined && (cents === undefined || cents > filters.maxPriceCents)) return [];
-    const distance = coords && event.lat !== null && event.log !== null
-      ? distanceKm(coords, event.lat, event.log) : undefined;
-    if (coords && (distance === undefined || distance > radiusKm)) return [];
-    return [{ ...event, cents, distance }];
-  });
-  if (coords) matches.sort((a, b) => a.distance! - b.distance!);
-  return matches.slice(0, 3);
 }
 
 export async function buildWhatsAppCatalogReply(
@@ -138,7 +72,7 @@ export async function buildWhatsAppCatalogReply(
       event.title.slice(0, 180),
       `📍 ${place}${event.distance !== undefined ? ` · ${event.distance.toFixed(1)} km` : ""}`,
       `📅 ${eventDateFormat.format(event.eventDate)}`,
-      event.cents === undefined ? "" : event.cents === 0 ? "🎟️ Gratis" : `🎟️ Desde ${usd.format(event.cents / 100)} (IVA incluido)`,
+      event.cents === undefined ? "" : event.cents === 0 && !event.hasPaidOption ? "🎟️ Gratis" : `🎟️ Desde ${usd.format(event.cents / 100)} (IVA incluido)`,
       `Ver evento y comprar: ${url.href}`,
     ].filter(Boolean).join("\n");
     return { text, event, place, url };

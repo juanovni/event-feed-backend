@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 import { preparationDigest, PaymentPreparationConflict } from "./payment-preparation.service";
+import { calculateTicketLineAmounts } from "../ticket/ticket-line-amounts";
 import { percentageCommission, settlementRates } from "../settlement/settlement.service";
 
 type Rates = Awaited<ReturnType<typeof settlementRates>>;
@@ -128,4 +129,12 @@ export function validUnifiedQuote(token: unknown, key: string, pricing: Pricing,
   const expiresAt = Number(expiry);
   return expiresAt > Date.now() && timingSafeEqual(Buffer.from(signature, "hex"),
     Buffer.from(quoteSignature(key, pricing, eventId, items, total, expiresAt), "hex"));
+}
+
+// A published policy is a snapshot: its unit total and tax are authoritative.
+export function publishedTicketAmounts(ticket: { id: string; price: number }, pricing: Pricing | null, quantity: number, taxRate: number) {
+  if (!pricing) return calculateTicketLineAmounts(ticket.price, quantity, taxRate);
+  const unit = pricing.units.find(entry => entry.id === ticket.id);
+  if (!unit) return null;
+  return { subtotal: (unit.total - unit.tax) * quantity, tax: unit.tax * quantity };
 }

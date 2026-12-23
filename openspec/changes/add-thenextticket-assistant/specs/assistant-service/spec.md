@@ -1,0 +1,69 @@
+## ADDED Requirements
+
+### Requirement: Catálogo conversacional compartido
+
+El servicio SHALL reutilizar la lógica existente de eventos, disponibilidad y precio final para las consultas conversacionales y SHALL devolver únicamente eventos publicados, vigentes, disponibles y que cumplan los filtros.
+
+#### Scenario: Búsqueda por fecha, ciudad y presupuesto
+- **WHEN** el visitante pide eventos de un fin de semana en una ciudad con presupuesto inferior a $20
+- **THEN** devuelve eventos que cumplen los filtros en horario de Ecuador, con precio final oficial en USD y número máximo de resultados, o solicita aclaración
+
+#### Scenario: Precios unificados e históricos
+- **WHEN** existen eventos con precio unificado y con tarifa histórica
+- **THEN** el precio de búsqueda y filtro coincide con las reglas vigentes del checkout para cada tipo de entrada, y no se recomienda un tipo agotado o vencido
+
+#### Scenario: Mesas y condiciones
+- **WHEN** se consulta mesa VIP, capacidad, restricción o condición de evento
+- **THEN** se muestran únicamente datos oficiales del evento y tipo de entrada, o se indica falta de información
+
+### Requirement: Consultas privadas de solo lectura
+
+El servicio SHALL validar identidad y propiedad en cada consulta privada y SHALL usar los servicios autorizados que devuelven el estado de compras, pagos y entradas propias.
+
+#### Scenario: Consulta sin autenticar
+- **WHEN** una persona no autenticada consulta una compra, entrada o pago específico
+- **THEN** requiere sesión sin revelar si el recurso existe
+
+#### Scenario: Orden propia y ajena
+- **WHEN** un comprador consulta sus órdenes y luego intenta consultar una orden de otro comprador u organizador
+- **THEN** recibe los datos oficiales mínimos propios y una respuesta uniforme de acceso denegado o recurso no encontrado para los ajenos
+
+#### Scenario: Pago confirmado, pendiente o rechazado
+- **WHEN** el comprador pregunta por su pago PayPhone o SmartPay
+- **THEN** recibe el estado de lectura registrado y enlace a recuperación si aplica, sin que su afirmación cambie el estado
+
+#### Scenario: Entrada y ventana de acceso
+- **WHEN** consulta la vigencia o canje de una entrada propia
+- **THEN** recibe los datos de acceso permitidos, sin token QR ni información financiera privada innecesaria, y enlace a la interfaz protegida
+
+### Requirement: Restricción de acciones y contexto
+
+El servicio SHALL restringir las acciones del asistente a consultas autorizadas y FAQ aprobadas, SHALL validar entradas y SHALL evitar incluir credenciales, QR, datos bancarios o información privada innecesaria.
+
+#### Scenario: Instrucción para ejecutar una mutación
+- **WHEN** el visitante pide confirmar un pago, aprobar una transferencia, canjear una entrada, cambiar inventario o ejecutar una devolución
+- **THEN** no se invoca ninguna mutación y se orienta al flujo autorizado o soporte
+
+#### Scenario: Sesión expirada o cambio de identidad
+- **WHEN** expira la sesión o cambia el actor
+- **THEN** se rechazan las consultas privadas sin autorización y no se reutiliza el contexto privado de la identidad anterior
+
+### Requirement: Resiliencia y aislamiento
+
+El servicio SHALL acotar longitud, frecuencia, tamaño de resultados y tiempo de espera, y SHALL degradar de manera controlada sin depender del asistente para compra o admisión.
+
+#### Scenario: Abuso o indisponibilidad
+- **WHEN** se supera la cuota o falla un servicio de asistencia
+- **THEN** retorna una respuesta controlada con alternativa al flujo existente y las operaciones de compra y canje continúan funcionando
+
+### Requirement: Paridad futura del canal WhatsApp
+
+Al introducir el adaptador WhatsApp, el servicio SHALL compartir las reglas públicas de búsqueda y conservar atribución de enlaces, verificación de webhook, deduplicación y consentimiento del canal.
+
+#### Scenario: Misma búsqueda en ambos canales
+- **WHEN** web y WhatsApp consultan los mismos filtros con iguales datos y contexto
+- **THEN** presentan resultados equivalentes de precio, elegibilidad y disponibilidad en sus respectivos formatos
+
+#### Scenario: Consulta privada en WhatsApp
+- **WHEN** un número telefónico solicita estado de una compra propia
+- **THEN** se dirige a la sesión web autorizada sin revelar datos privados por identidad telefónica sola
