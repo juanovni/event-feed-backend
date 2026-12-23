@@ -86,3 +86,24 @@ El sistema SHALL permitir a Administración seleccionar el Excel del Reporte glo
 - **WHEN** Administración aplica un lote cuya vista previa sigue vigente
 - **THEN** el sistema concilia las coincidencias y deja las diferencias pendientes de revisión con motivo
 - **AND** el desembolso queda sujeto a la conciliación y revisión del corte
+
+
+### Requirement: Identificación en el reporte administrativo de ventas pagadas recientes
+
+El sistema SHALL presentar a Administración el nombre del comprador y la identificación de facturación registrada en cada venta, con búsqueda por nombre y número de documento. SHALL conservar la autorización administrativa y devolver únicamente los campos requeridos para el reporte.
+
+#### Scenario: Compra con identificación registrada
+
+- **WHEN** Administración consulta una venta con cédula, RUC o pasaporte registrado
+- **THEN** la tabla muestra el nombre del comprador y el tipo y número de identificación debajo, preservando los ceros iniciales
+- **AND** la búsqueda por comprador o documento filtra las ventas con diez registros por página
+
+#### Scenario: Compra histórica sin identificación
+
+- **WHEN** la venta carece de nombre de checkout o de un documento válido
+- **THEN** el reporte usa el nombre de cuenta como alternativa y señala la identificación sin registrar cuando corresponda
+
+#### Scenario: Consulta de un usuario sin autorización administrativa
+
+- **WHEN** un comprador u organizador intenta consultar el reporte administrativo
+- **THEN** el backend deniega el acceso a las ventas y sus identificaciones

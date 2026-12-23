@@ -74,3 +74,10 @@ Con SmartPay el organizador recibe $11,21 directamente y paga $0,56 al cierre. L
 Por ejemplo, si el corte principal se publica el 15 de diciembre, vence al final del 22 de diciembre. Una compra cuyo abono se verificó después de la hora de cierre entra en el corte complementario. Si ese corte se publica el 21 de diciembre, su plazo vence al final del 28 de diciembre.
 
 Los cortes se publican en Mis ventas y Administración. La revisión bancaria de cada abono es manual con comprobante privado. Administración puede vincular la clave de una factura electrónica emitida por su sistema de facturación. Los ajustes posteriores se publican como partidas nuevas. Un corte con total negativo muestra el saldo a favor sin aplicarlo automáticamente a otra obligación.
+
+
+## Identificación del comprador en Ventas pagadas recientes
+
+La tabla administrativa muestra Comprador después de Evento, con el nombre de contacto registrado en el checkout y el tipo y número de identificación de facturación de esa compra debajo. La identificación puede ser cédula, RUC o pasaporte. Si la venta histórica carece de nombre de checkout se usa el nombre de la cuenta; si el documento falta o es inválido, se muestra «Identificación sin registrar».
+
+El endpoint administrativo devuelve exclusivamente la proyección `buyer.name`, `buyer.documentType` y `buyer.documentNumber` dentro de cada venta, con autorización de administrador y `Cache-Control: private, no-store`. El buscador local incluye comprador y documento entre los campos existentes, conserva la paginación de diez registros y reinicia la página al cambiar la búsqueda. La celda y el buscador se enmascaran para la analítica de sesión. La caché de la consulta se vincula al usuario administrador y se descarta cuando queda sin observadores. No se introduce una migración.

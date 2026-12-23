@@ -163,3 +163,32 @@ Se recrearon diez entradas ficticias en PostgreSQL aislado, con cobros PayPhone 
 Los cuatro importes que se descuentan mostraron el signo negativo al inicio y el color rojo. El importe de liquidación conservó el color neón. El badge del organizador se ubicó a la derecha del título en el caso de un único resumen, fuera del detalle. Se verificaron seis filas en el resumen, incluida la nueva fila de IVA, y los cuatro indicadores principales. El rótulo del bruto se actualizó y se quitó del detalle la fila de entradas vendidas.
 
 La API calculó el IVA en centavos a partir de las ventas a liquidar. En esta prueba, la diferencia entre bruto, transferencias directas, comisión, IVA y PayPhone coincidió exactamente con $7,54. No se movió dinero real y se eliminó la base efímera. Las capturas con datos ficticios quedaron fuera de Git.
+
+
+## Administración · Comprador e identificación en ventas pagadas recientes
+
+Se verificó el endpoint real `GET /api/settlements/admin/sales` utilizando PostgreSQL 15.3 desechable con cinco ventas ficticias y la sesión de un administrador de QA. Se comprobaron los datos de contacto de la compra, identificación de facturación y valores existentes del reporte. Las pruebas de interfaz se ejecutaron por separado en Chromium sobre una copia temporal del frontend con respuestas simuladas de doce ventas.
+
+| Comprobación API | Resultado |
+|---|---|
+| Admin autenticado | HTTP 200; cinco ventas con proyección de comprador. |
+| Cédula con ceros iniciales, RUC y pasaporte | PASS; se conservaron el tipo y los valores de identificación como texto. |
+| Datos de facturación ausentes | PASS; nombre de cuenta como alternativa e identificación nula. |
+| Documento inválido | PASS; se omitió el documento inválido y se mantuvo el nombre del comprador. |
+| Minimización de datos | PASS; la proyección omitió el correo, teléfono y nombre de facturación distinto del contacto. |
+| Autorización | PASS; organizador y comprador obtuvieron 403; visitante sin sesión obtuvo 401. |
+| Caché y consistencia financiera | PASS; respuesta private, no-store y todos los importes originales de las ventas permanecieron iguales. |
+
+Una primera aserción de QA comparó el teléfono por subcadena y produjo una coincidencia con los ceros iniciales de un RUC ficticio. Se corrigió la aserción para comprobar el valor completo y se repitieron todos los controles del endpoint con las mismas ventas, con resultado satisfactorio.
+
+| Comprobación UI | Escritorio 1440 px | Móvil 390 px |
+|---|---|---|
+| Columna Comprador y documento debajo | PASS | PASS |
+| Estado Identificación sin registrar | PASS | PASS |
+| Búsqueda por nombre sin distinguir acentos | PASS | PASS |
+| Búsqueda por número de cédula | PASS | PASS |
+| Paginación de diez registros y segunda página | PASS | PASS |
+| Desplazamiento horizontal de la tabla | PASS | PASS |
+| Enmascarado de la celda del comprador | PASS | PASS |
+
+Resultado final: API y UI aprobadas. TypeScript de frontend y backend sin errores. Las fixtures y scripts de prueba se mantuvieron fuera de Git y se detuvieron los entornos temporales. No se realizaron cobros ni movimientos reales. No se necesita migración de base de datos.

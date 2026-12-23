@@ -454,7 +454,14 @@ router.get("/admin/summary", async (req, res) => {
   }
 });
 
+const saleBillingDocumentSchema = z.discriminatedUnion("documentType", [
+  z.object({ documentType: z.literal("cedula"), documentNumber: z.string().trim().regex(/^\d{10}$/) }),
+  z.object({ documentType: z.literal("ruc"), documentNumber: z.string().trim().regex(/^\d{13}$/) }),
+  z.object({ documentType: z.literal("passport"), documentNumber: z.string().trim().regex(/^[a-zA-Z0-9-]{3,30}$/) }),
+]);
+
 router.get("/admin/sales", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   const parsed = dashboardFiltersSchema.safeParse(req.query);
   if (!parsed.success) return res.status(400).json({ message: "Filtros de liquidación inválidos." });
   const { organizerId, eventId } = parsed.data;
@@ -464,29 +471,45 @@ router.get("/admin/sales", async (req, res) => {
     where: { organizerId, eventId: { equals: eventId, notIn: excludedEventIds }, ticket: { ...disbursableTicket, paidAt: date } },
     orderBy: [{ ticket: { paidAt: { sort: "desc", nulls: "last" } } }, { createdAt: "desc" }, { id: "desc" }],
     take: 100,
-    include: { ticket: { select: { payment: { select: { id: true, method: true, providerId: true } } } } },
+    include: { ticket: { select: {
+      billingData: true,
+      user: { select: { name: true, lastName: true, username: true } },
+      payment: { select: { id: true, method: true, providerId: true } },
+    } } },
   });
   const events = await prisma.event.findMany({
     where: { id: { in: [...new Set(rows.map(row => row.eventId))] } },
     select: { id: true, title: true, user: { select: { name: true, username: true } } },
   });
-  return res.json(rows.map(row => ({
-    id: row.id, eventId: row.eventId, paymentAttemptId: row.ticket.payment?.id ?? null,
-    payphoneTransactionId: row.ticket.payment?.method === "PAYPHONE" ? row.ticket.payment.providerId : null,
-    eventTitle: events.find(event => event.id === row.eventId)?.title ?? row.eventId,
-    organizer: events.find(event => event.id === row.eventId)?.user?.username ?? row.organizerId,
-    buyerTotalCents: row.buyerTotalCents,
-    commissionCents: row.commissionCents,
-    commissionTaxCents: row.commissionTaxCents,
-    estimatedProcessingCents: row.estimatedProcessingCents,
-    processingRate: Number(row.processingRate),
-    processingTaxRate: Number(row.processingTaxRate),
-    processingReportReference: row.processingReportReference,
-    processingAdjustmentReason: row.processingAdjustmentReason,
-    actualProcessingCents: row.actualProcessingCents,
-    processingDifferencePending: row.pendingProcessingCents !== null,
-    currency: row.currency,
-  })));
+  return res.json(rows.map(row => {
+    const billing = row.ticket.billingData;
+    const document = saleBillingDocumentSchema.safeParse(billing);
+    const name = z.object({ name: z.string().trim().min(1).max(150) }).safeParse(billing);
+    const accountName = [row.ticket.user.name, row.ticket.user.lastName].filter(Boolean).join(" ").trim();
+    const buyer = {
+      name: name.success ? name.data.name : accountName || row.ticket.user.username,
+      documentType: document.success ? document.data.documentType : null,
+      documentNumber: document.success ? document.data.documentNumber : null,
+    };
+    return {
+      id: row.id, eventId: row.eventId, paymentAttemptId: row.ticket.payment?.id ?? null,
+      buyer,
+      payphoneTransactionId: row.ticket.payment?.method === "PAYPHONE" ? row.ticket.payment.providerId : null,
+      eventTitle: events.find(event => event.id === row.eventId)?.title ?? row.eventId,
+      organizer: events.find(event => event.id === row.eventId)?.user?.username ?? row.organizerId,
+      buyerTotalCents: row.buyerTotalCents,
+      commissionCents: row.commissionCents,
+      commissionTaxCents: row.commissionTaxCents,
+      estimatedProcessingCents: row.estimatedProcessingCents,
+      processingRate: Number(row.processingRate),
+      processingTaxRate: Number(row.processingTaxRate),
+      processingReportReference: row.processingReportReference,
+      processingAdjustmentReason: row.processingAdjustmentReason,
+      actualProcessingCents: row.actualProcessingCents,
+      processingDifferencePending: row.pendingProcessingCents !== null,
+      currency: row.currency,
+    };
+  }));
 });
 
 router.get("/mine", authenticate, async (req, res) => {
