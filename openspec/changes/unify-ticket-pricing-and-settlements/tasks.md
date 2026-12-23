@@ -43,5 +43,6 @@
 - [x] 5.9 Verificar en Chromium que los eventos archivados por el seeder permanezcan en Eventos pasados y fuera de Liquidaciones tras recrearse con IDs distintos.
 - [x] 5.10 Verificar los filtros de organizador, evento y fechas, el alcance operativo de la conciliación, Hoy por defecto y Limpiar filtros en escritorio y móvil.
 - [x] 5.11 Verificar en escritorio y móvil el IVA, los signos y colores de las deducciones, el badge y el cuadre del resumen por organizador.
+- [x] 5.12 Verificar en escritorio y móvil Comprador, identificación de facturación, búsqueda por nombre y cédula, paginación y autorización administrativa en la API aislada.
 
 Los resultados de API, PostgreSQL y navegador se registraron en las [evidencias de QA](qa-evidence.md).
