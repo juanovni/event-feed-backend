@@ -684,10 +684,13 @@ model WhatsAppInboundMessage {
   payload    Json
   receivedAt DateTime              @default(now())
   status     WhatsAppInboundStatus @default(pending)
+  claimedAt  DateTime?
+  handlingStartedAt DateTime?
 
   checkoutLinks WhatsAppCheckoutLink[]
 
   @@index([status, receivedAt])
+  @@index([status, claimedAt])
 }
 
 model WhatsAppCheckoutLink {

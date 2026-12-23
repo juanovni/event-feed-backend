@@ -1,3 +1,4 @@
+import { withCatalogTicketPrice } from "../../services/ticket/ticket-line-amounts";
 import { Router } from "express";
 import multer from "multer";
 import { getMyInterestedEventsHandler, toggleInterestHandler } from "../../controllers/event-interest/eventInterest.controller";
@@ -57,12 +58,13 @@ router.get("/nearby", async (req, res) => {
     const clauses: Prisma.EventWhereInput[] = [{ lat: { gte: s, lte: n } }, w <= e ? { log: { gte: w, lte: e } } : { OR: [{ log: { gte: w, lte: 180 } }, { log: { gte: -180, lte: e } }] }, { NOT: { AND: [{ lat: 0 }, { log: 0 }] } }];
     if (term) clauses.push({ OR: [{ title: { contains: term, mode: "insensitive" } }, { location: { contains: term, mode: "insensitive" } }, { city: { contains: term, mode: "insensitive" } }, { venue: { contains: term, mode: "insensitive" } }, { user: { name: { contains: term, mode: "insensitive" } } }, { user: { username: { contains: term, mode: "insensitive" } } }] });
     if (typeof category === "string" && category) clauses.push({ categoryId: category });
-    if (price === "free") clauses.push({ OR: [{ eventTicketTypes: { some: { price: 0 } } }, { eventTicketTypes: { none: {} }, cost: 0 }] });
-    if (price === "paid") clauses.push({ OR: [{ eventTicketTypes: { some: { price: { gt: 0 } } } }, { eventTicketTypes: { none: {} }, cost: { gt: 0 } }] });
+    const onSale = { quantity: { gt: 0 }, OR: [{ validUntil: null }, { validUntil: { gt: new Date() } }] };
+    if (price === "free") clauses.push({ OR: [{ eventTicketTypes: { some: { AND: [onSale, { OR: [{ publicPriceCents: 0 }, { publicPriceCents: null, price: 0 }] }] } } }, { eventTicketTypes: { none: {} }, cost: 0 }] });
+    if (price === "paid") clauses.push({ OR: [{ eventTicketTypes: { some: { AND: [onSale, { OR: [{ publicPriceCents: { gt: 0 } }, { publicPriceCents: null, price: { gt: 0 } }] }] } } }, { eventTicketTypes: { none: {} }, cost: { gt: 0 } }] });
     if (price && price !== "free" && price !== "paid") return res.status(400).json({ message: "Filtro de precio inválido." });
     const rows = await prisma.event.findMany({ where: { publicationStatus: "published", pastEventArchive: false, eventDate: { gte: start > new Date() ? start : new Date(), ...(end ? { lt: end } : {}) }, AND: clauses }, select: { id: true, slug: true, title: true, location: true, city: true, venue: true, lat: true, log: true, eventDate: true, mediaType: true, mediaUrl: true, cost: true, currency: true, category: { select: { id: true, name: true } }, user: { select: { id: true, name: true, username: true, avatar: true } }, eventTicketTypes: { select: { id: true, name: true, price: true, publicPriceCents: true, quantity: true, validUntil: true } } }, orderBy: [{ eventDate: "asc" }, { id: "asc" }], take: 101, ...(typeof cursor === "string" && cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     const more = rows.length > 100;
-    const items = rows.slice(0, 100);
+    const items = rows.slice(0, 100).map(event => ({ ...event, eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice) }));
     return res.json({ items, nextCursor: more ? items[items.length - 1].id : null });
   } catch (error) {
     console.error("Error al buscar eventos cercanos", error);
