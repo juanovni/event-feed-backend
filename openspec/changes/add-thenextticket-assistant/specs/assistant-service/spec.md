@@ -16,6 +16,15 @@ El servicio SHALL reutilizar la lógica existente de eventos, disponibilidad y p
 - **WHEN** se consulta mesa VIP, capacidad, restricción o condición de evento
 - **THEN** se muestran únicamente datos oficiales del evento y tipo de entrada, o se indica falta de información
 
+#### Scenario: Orientación de compra de un evento por nombre
+- **WHEN** el visitante pregunta cómo comprar entradas para un evento por su nombre
+- **THEN** el motor busca el evento con los filtros oficiales de publicación, vigencia y disponibilidad, y presenta los pasos y una tarjeta con precio final, cupos y acceso al detalle
+- **AND** la consulta utiliza reglas deterministas, respeta el contexto de evento y dirige al checkout existente
+
+#### Scenario: Evento gratuito, agotado o inexistente
+- **WHEN** el visitante pide pasos de compra para un evento gratuito con asistencia o para un evento sin coincidencias disponibles
+- **THEN** se orienta a confirmar asistencia cuando corresponde, o se informa que no hay opciones disponibles y se ofrece explorar otros eventos
+
 ### Requirement: Consultas privadas de solo lectura
 
 El servicio SHALL validar identidad y propiedad en cada consulta privada y SHALL usar los servicios autorizados que devuelven el estado de compras, pagos y entradas propias.
