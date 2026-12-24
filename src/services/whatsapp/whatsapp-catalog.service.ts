@@ -57,7 +57,7 @@ export async function buildWhatsAppCatalogReply(
     return `No pude responder ahora. Puedes explorar los eventos: ${new URL("/explorar", appUrl).href}`;
   }
 
-  const { reply, context, matches: events } = result;
+  const { reply, context, matches: events, purchaseGuide } = result;
   const filters = context.filters;
   if (!reply.cards.length || !events.length) {
     const text = [reply.text];
@@ -103,6 +103,7 @@ export async function buildWhatsAppCatalogReply(
     return { text, event, place, url };
   });
   const text = results.map(result => result.text).join("\n\n");
+  if (purchaseGuide) return [reply.text, text].join("\n\n");
   // Existing templates have fixed parameter slots and cannot represent table capacities.
   if (filters.tableOnly || events.every(event => event.options.length && event.options.every(option => option.isTable))) return text;
   const carousel = results.length > 1;

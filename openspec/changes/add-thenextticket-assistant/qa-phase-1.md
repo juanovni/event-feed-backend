@@ -63,3 +63,36 @@ No se emitió un QR real: la exclusión de esas pantallas y del proveedor extern
 - ESLint habitual: falla por configuración existente circular de compatibilidad Next 16. Verificación directa de los archivos nuevos del asistente con la configuración flat actual de Next: PASS. La página preexistente de confirmación tiene una infracción de `react-hooks/set-state-in-effect` en el manejo previo de `window.location.search`, fuera del cambio.
 - Base QA al final: 0 intentos de pago, 0 tickets/órdenes, 0 canjes y 0 movimientos SmartPay. No se enviaron mensajes reales ni se activaron proveedores.
 - Las consultas privadas de estado propio, handoff productivo y personalización quedan en fases posteriores. Las cifras de conversión y rendimiento de producción siguen pendientes de piloto.
+
+
+## Compra por nombre del evento
+
+Se probó «¿Cómo compro entradas para Rock en vivo?» contra la aplicación HTTP real y PostgreSQL aislado. Se creó un evento ficticio con ese nombre, una localidad vigente, una agotada y una vencida, y se prepararon eventos ocultos, archivados y gratuitos para la regresión. Antes de la corrección, la consulta devolvía únicamente la FAQ genérica, ningún resultado y el enlace Explorar eventos, aunque el checkout de QA cotizaba $11,51.
+
+Tras corregir la interpretación del nombre y la orientación de compra, se repitió la batería completa.
+
+| Caso | Resultado |
+|---|---|
+| Q1 Consulta exacta y tarjeta | PASS; cinco pasos, precio de $11,51 igual a la cotización, ocho entradas disponibles; agotadas, vencidas y eventos ocultos excluidos. |
+| Q2 Variantes naturales | PASS; cuatro expresiones de compra y reserva por nombre. |
+| Q3 Cambio de evento | PASS; el nombre solicitado sustituyó el evento previo. |
+| Q4 Contexto de detalle y seguimiento | PASS; pregunta general en el detalle y referencia a ese evento. |
+| Q5 FAQ sin nombre ni contexto | PASS; orientación general y enlace Explorar. |
+| Q6 Agotado o inexistente | PASS; respuesta de falta de disponibilidad sin tarjetas inexistentes. |
+| Q7 Asistencia gratuita | PASS; indicación Confirmar asistencia, sin requerir pago. |
+| Q8 Usuario autenticado | PASS; misma tarjeta pública, consultas privadas de compra conservadas. |
+| Q9 Canal compartido WhatsApp | PASS; texto de pasos, ocho unidades y enlace atribuido al evento; sin envío real. |
+| Q10 Integridad financiera | PASS; cero órdenes, cero intentos de pago y ocho unidades antes y después. |
+
+**10/10 PASS**. OpenAI estuvo deshabilitado durante estas pruebas y se bloquearon conexiones externas. TypeScript backend: PASS.
+
+### Navegador con API real de QA
+
+Playwright en Chromium, con el frontend temporal conectado a la misma base aislada a través del backend real.
+
+| Viewport | Pasos | Precio | Disponibilidad | Ver evento |
+|---|---:|---:|---:|---|
+| Escritorio 1440 × 900 | 5 | $11,51 | 8 | PASS; navegación al detalle y renderizado del título de Rock en vivo |
+| Móvil 390 × 844 | 5 | $11,51 | 8 | PASS; navegación al detalle y renderizado del título de Rock en vivo |
+
+En la primera prueba de navegación, la URL ficticia de imagen no estaba permitida por la configuración de Next. Se cambió exclusivamente la imagen de la fixture a un recurso local y se repitieron los dos casos, validando también el renderizado del detalle. No se modificó el frontend. Los valores son de QA y no corresponden a ventas reales. Los servidores temporales y la base desechable se cerraron; las fixtures, scripts y resultados detallados se mantuvieron fuera de Git.

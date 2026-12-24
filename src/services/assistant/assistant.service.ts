@@ -50,6 +50,15 @@ const privateQuestion = /\b(?:mis entradas|mis tickets|mis accesos|mis pagos|mis
 const eventQuestion = /\b(?:cu[aá]nto|precio|precios|disponib(?:le|les|ilidad)|cupos?|localidades|horarios?|ubicaci[oó]n|fechas?|cu[aá]ndo|d[oó]nde|tipos)\b/i;
 const greeting = /^(?:hola|buenas(?: tardes| noches)?|buenos d[ií]as|ayuda|gracias|nueva b[uú]squeda|reiniciar|empezar de nuevo)[.!?¡¿\s]*$/i;
 const tablePattern = /\bmesas?\b/i;
+const purchaseQuestion = /^[¿¡]?[\s]*(?:(?:c[oó]mo|d[oó]nde)\s+(?:puedo\s+)?(?:comprar|compro|reservar|reservo|adquirir|adquiero)|(?:cu[aá]les son los pasos|qu[eé] debo hacer)\s+para\s+(?:comprar|reservar|adquirir)|(?:quiero|deseo|necesito|me gustar[ií]a)\s+(?:comprar|reservar|adquirir))\b/iu;
+
+function purchaseEventName(message: string) {
+  if (!purchaseQuestion.test(message)) return;
+  const subject = message.replace(purchaseQuestion, "").replace(/[?!¡¿]+$/u, "").trim();
+  const name = subject.match(/^(?:(?:una?|dos|tres|cuatro|cinco|\d{1,2})\s+)?(?:(?:entradas?|boletos?|tickets?|mesas?)\s+)?(?:para|del|de)\s+(?:el evento\s+)?(.+)$/iu)?.[1]?.trim();
+  return name && !/^(?:ese|este|aquel) evento$/iu.test(name) ? name : undefined;
+}
+
 const explicitSearch = /\b(?:eventos|planes|busco|buscar|quiero ver|conciertos?|fiestas?|festivales?|teatro|deportes?)\b/i;
 
 const vagueBudget = /\b(?:barat[oa]s?|econ[oó]mic[oa]s?|sin gastar (?:mucho|tanto)|gastar poco|poco presupuesto)\b/iu;
@@ -58,7 +67,7 @@ const unsafePublicSearch = /[@]|\b\d{8,}\b|\b(?:correo|c[eé]dula|tel[eé]fono|c
 export async function preparePublicAssistantSearch(input: string | CatalogLocation, signal: AbortSignal) {
   if (typeof input !== "string" || input.length > 180 || greeting.test(input) || forbidden.test(input) ||
       privateQuestion.test(input) || privateAssistantIntent(input) || refund.test(input) || resourcePattern.test(input) ||
-      unsafePublicSearch.test(input) || findAssistantFaq(input) || paymentQuestion.test(input) ||
+      unsafePublicSearch.test(input) || purchaseQuestion.test(input) || findAssistantFaq(input) || paymentQuestion.test(input) ||
       eventQuestion.test(input) || tablePattern.test(input)) return;
   // Actual categories and explicit event-name searches already have a deterministic route.
   if (/^(?:busco|buscar|quiero ver)\s+(?!algo\b|planes\b|eventos\b)/iu.test(input.trim())) return;
@@ -82,7 +91,7 @@ type Reply = {
 };
 
 type CatalogMatches = NonNullable<Awaited<ReturnType<typeof findCatalogEvents>>>;
-type PublicResolution = { context: PublicAssistantContext; reply: Omit<Reply, "contextId">; matches: CatalogMatches };
+type PublicResolution = { context: PublicAssistantContext; reply: Omit<Reply, "contextId">; matches: CatalogMatches; purchaseGuide?: boolean };
 
 export async function resolvePublicAssistant(
   input: string | CatalogLocation, previous: PublicAssistantContext | undefined,
@@ -114,13 +123,15 @@ export async function resolvePublicAssistant(
     return answer("Puedo ayudarte a encontrar eventos y responder dudas generales de compra. No compartas datos personales o códigos en el chat.", starter, [explore]);
   }
 
+  const requestedPurchaseEvent = purchaseEventName(message);
+  const purchaseGuide = Boolean(requestedPurchaseEvent || (context.eventSlug && purchaseQuestion.test(message)));
   const faq = findAssistantFaq(message);
-  const contextualQuestion = context.eventSlug && (paymentQuestion.test(message) || eventQuestion.test(message) || tablePattern.test(message));
-  if (faq && !(contextualQuestion && paymentQuestion.test(message)) && !(explicitSearch.test(message) && !paymentQuestion.test(message))) {
+  const contextualQuestion = !requestedPurchaseEvent && context.eventSlug && (purchaseGuide || paymentQuestion.test(message) || eventQuestion.test(message) || tablePattern.test(message));
+  if (faq && !purchaseGuide && !(contextualQuestion && paymentQuestion.test(message)) && !(explicitSearch.test(message) && !paymentQuestion.test(message))) {
     return answer(faq.text, [], faq.action ? [faq.action] : context.eventSlug ? [{ kind: "event", slug: context.eventSlug, label: "Ver evento" }] : []);
   }
 
-  if (!context.eventSlug && !context.awaitingEvent && eventQuestion.test(message) && !explicitSearch.test(message) && !/\b(?:menos de|hasta|presupuesto)\b/i.test(message)) {
+  if (!requestedPurchaseEvent && !context.eventSlug && !context.awaitingEvent && eventQuestion.test(message) && !explicitSearch.test(message) && !/\b(?:menos de|hasta|presupuesto)\b/i.test(message)) {
     context.awaitingEvent = true;
     return answer("¿De qué evento quieres saber? Escribe su nombre o explora los próximos eventos.", [], [explore]);
   }
@@ -131,6 +142,16 @@ export async function resolvePublicAssistant(
     context.filters = filters;
     context.eventSlug = undefined;
     context.awaitingEvent = false;
+  } else if (requestedPurchaseEvent) {
+    filters = { title: requestedPurchaseEvent };
+    context.filters = filters;
+    context.eventSlug = undefined;
+    context.awaitingEvent = false;
+    context.awaitingBudget = false;
+  } else if (purchaseGuide) {
+    filters = {};
+    context.awaitingEvent = false;
+    context.awaitingBudget = false;
   } else if (context.awaitingBudget && /^\$?\s*\d{1,6}(?:[.,]\d{1,2})?\s*(?:usd|d[oó]lares?)?$/iu.test(message)) {
     filters = interpretCatalogMessage("hasta " + message, context.filters, now);
     context.awaitingBudget = false;
@@ -187,13 +208,13 @@ export async function resolvePublicAssistant(
 
   if (context.awaitingBudget) return answer("¿Cuál es tu presupuesto máximo por entrada?", ["$10", "$20", "$50"]);
 
-  const results = await findCatalogEvents({ ...filters, ...(contextualQuestion && !explicitSearch.test(message) ? { eventSlug: context.eventSlug } : {}) }, now, { maxPages: 10, signal, db });
+  const results = await findCatalogEvents({ ...filters, ...(contextualQuestion && (purchaseGuide || !explicitSearch.test(message)) ? { eventSlug: context.eventSlug } : {}) }, now, { maxPages: 10, signal, db });
   if (!results) return answer("El precio final no está disponible en este momento. Puedes revisar los eventos y su cotización en el sitio.", [], [explore]);
   if (!results.length) return answer("No encontré eventos próximos con disponibilidad para esos filtros. Prueba otra ciudad, fecha o presupuesto.", ["Nueva búsqueda", "Eventos en Guayaquil"], [explore]);
 
   if (results.length === 1) context.eventSlug = results[0].slug;
   const selected = results[0];
-  if (contextualQuestion && paymentQuestion.test(message) && results.length === 1) {
+  if (!purchaseGuide && contextualQuestion && paymentQuestion.test(message) && results.length === 1) {
     const paid = selected.options.find(option => option.cents !== undefined && option.cents > 0);
     if (!paid) return answer("Las opciones encontradas son gratuitas o su precio aún no está disponible. Revisa las condiciones en el detalle.", [], [{ kind: "event", slug: selected.slug, label: "Ver evento" }], [], results);
     try {
@@ -216,6 +237,28 @@ export async function resolvePublicAssistant(
       capacity: option.capacity, location: option.location, isTable: option.isTable,
     })),
   }));
+  if (purchaseGuide) {
+    const introduction = results.length === 1 ? "Encontré el evento. Sigue estos pasos:" : "Encontré varias coincidencias. Elige el evento correcto y sigue estos pasos:";
+    const freeAttendance = results.length === 1 && selected.cents === 0 && !selected.options.length;
+    const steps = freeAttendance
+      ? [
+          "1. Pulsa Ver evento.",
+          "2. Inicia sesión o crea tu cuenta si se solicita.",
+          "3. Pulsa Confirmar asistencia.",
+          "4. Consulta Mis entradas cuando se confirme tu asistencia.",
+        ]
+      : [
+          "1. Pulsa Ver evento.",
+          "2. Selecciona Comprar entrada e inicia sesión si se solicita.",
+          "3. Elige la localidad y cantidad disponibles y completa los datos solicitados.",
+          "4. Revisa el total y el método disponible; confirma el pago si corresponde.",
+          "5. Cuando la compra esté confirmada, consulta Mis entradas.",
+        ];
+    return {
+      ...answer([introduction, ...steps].join("\n"), ["Nueva búsqueda"], [], cards, results),
+      purchaseGuide: true,
+    };
+  }
   return answer(results.length === 1 ? "Encontré esta opción disponible." : "Encontré estas opciones disponibles.", ["Nueva búsqueda", "Eventos este fin de semana"], [], cards, results);
 }
 

@@ -50,3 +50,5 @@ Evidencias de paridad, webhook, consentimiento y recuperación en `qa-phase-3.md
 - [x] Ejecutar pruebas con proveedor simulado y base aislada. Evidencias: `qa-phase-4.md`.
 
 - [x] Corregir tiempo de espera y clasificación regional, evaluar GPT-6 Luna, repetir R401–R410 con OpenAI real y medir tokens y latencia. Resultado 10/10 y regresión simulada 11/11; evidencias en `qa-phase-4.md`.
+
+- [x] Verificar y corregir la orientación de compra por nombre del evento y el contexto de compra; repetir Q1–Q10, comprobar precio, cupo y botón Ver evento en navegador de escritorio y móvil, y preservar el enlace atribuido de WhatsApp. Evidencias: `qa-phase-1.md`.
