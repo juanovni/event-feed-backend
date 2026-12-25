@@ -1,7 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
-
-const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "access_secret_key";
+import { verifyAccessToken } from "../config/jwt";
 
 interface TokenPayload {
   id: string | number;
@@ -16,7 +14,7 @@ export const authenticate = (req: Request, res: Response, next: NextFunction) =>
 
   const token = authHeader.split(" ")[1];
   try {
-    const decoded = jwt.verify(token, ACCESS_SECRET) as TokenPayload;
+    const decoded = verifyAccessToken(token) as TokenPayload;
     req.user = { id: decoded.id };
     next();
   } catch {
@@ -30,7 +28,7 @@ export const optionalAuth = (req: Request, res: Response, next: NextFunction) =>
   if (authHeader) {
     const token = authHeader.split(" ")[1];
     try {
-      const decoded = jwt.verify(token, ACCESS_SECRET) as TokenPayload;
+      const decoded = verifyAccessToken(token) as TokenPayload;
       req.user = { id: decoded.id };
     } catch {
       req.user = undefined;

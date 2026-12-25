@@ -39,14 +39,14 @@ export async function verifyWhatsAppCheckoutMessage(sender: string, text: string
   if (!command) return false;
 
   const receivedAt = new Date(timestamp);
-  await prisma.whatsAppCheckoutVerification.updateMany({
+  const result = await prisma.whatsAppCheckoutVerification.updateMany({
     where: {
       codeHash: hashWhatsAppToken(command[1].toLowerCase()),
       recipient: sender, verifiedAt: null, consumedAt: null, expiresAt: { gt: new Date() },
     },
     data: { verifiedAt: receivedAt },
   });
-  return true;
+  return result.count ? "verified" : "unavailable";
 }
 
 export async function consumeWhatsAppCheckoutVerification(

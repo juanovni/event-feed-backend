@@ -1,3 +1,5 @@
+import { supportCommand } from "./whatsapp-support";
+import { interactiveReply, menuAction, sendChoices, sendHelp, sendMenu } from "./whatsapp-menu";
 import type { Prisma, WhatsAppInboundMessage } from "@prisma/client";
 import { z } from "zod";
 import prisma from "../../prisma/client";
@@ -6,7 +8,7 @@ import { coordinatesSchema } from "./whatsapp-catalog-filters";
 import { buildWhatsAppCatalogReply } from "./whatsapp-catalog.service";
 
 import { verifyWhatsAppCheckoutMessage } from "./whatsapp-checkout-verification.service";
-import { automaticWhatsAppConfirmationEnabled, chatConsentCommand, promptForWhatsAppPurchaseConsent, whatsappChatKey } from "./whatsapp-chat-consent.service";
+import { followCommand, automaticWhatsAppConfirmationEnabled, chatConsentCommand, promptForWhatsAppPurchaseConsent, whatsappChatKey } from "./whatsapp-chat-consent.service";
 import { processWhatsAppConfirmations } from "./whatsapp-purchase-confirmation.service";
 
 const messageMetadata = z.object({
@@ -14,6 +16,7 @@ const messageMetadata = z.object({
   timestamp: z.string().regex(/^\d{1,12}$/),
 });
 const incomingMessage = z.discriminatedUnion("type", [
+  messageMetadata.extend({ type: z.literal("interactive"), interactive: interactiveReply }),
   messageMetadata.extend({ type: z.literal("text"), text: z.object({ body: z.string().min(1) }) }),
   messageMetadata.extend({ type: z.literal("location"), location: coordinatesSchema }),
   messageMetadata.extend({ type: z.literal("button"), button: z.object({ payload: z.enum([WHATSAPP_EXPLORE_EVENTS, WHATSAPP_PURCHASE_HELP]) }) }),
@@ -103,9 +106,11 @@ export async function processWhatsAppInbox(appUrl: URL) {
       const { from, timestamp } = parsed.data;
       const verificationMessage = parsed.data.type === "text"
         && await verifyWhatsAppCheckoutMessage(from, parsed.data.text.body, Number(timestamp) * 1000);
-      const consentCommand = automaticWhatsAppConfirmationEnabled() && parsed.data.type === "text"
+      const consentCommand = parsed.data.type === "text"
         ? chatConsentCommand(parsed.data.text.body) : null;
-      if (consentCommand) {
+      if (consentCommand === "allow" && !automaticWhatsAppConfirmationEnabled()) {
+        await sendWhatsAppText(from, "Las confirmaciones automáticas de compra están desactivadas. Consulta Mis entradas para revisar tus compras.");
+      } else if (consentCommand) {
         const consent = await prisma.whatsAppChatConsent.findUnique({
           where: { contactHash: whatsappChatKey(from) },
           select: { allowed: true },
@@ -117,9 +122,12 @@ export async function processWhatsAppInbox(appUrl: URL) {
             : "Busca un evento para recibir la invitación a activar los avisos de compra.";
         await sendWhatsAppText(from, reply);
       } else if (parsed.data.type === "button" && parsed.data.button.payload === WHATSAPP_PURCHASE_HELP) {
-        const ticketsUrl = new URL("/tickets", appUrl).href;
-        await sendWhatsAppText(from, `Para consultar tus entradas, inicia sesión con la cuenta que usaste para comprar: ${ticketsUrl}\nSi no ves tus entradas, revisa el correo de confirmación y verifica que estés en la cuenta correcta.`);
-      } else if (!verificationMessage) {
+        await sendHelp(from, "tickets", appUrl);
+      } else if (verificationMessage) {
+        await sendWhatsAppText(from, verificationMessage === "verified"
+          ? "Chat vinculado. Vuelve a la página de compra para continuar. Esto no confirma el pago."
+          : "No pude vincular el chat con ese código. Revisa la página de compra y solicita otro código si hace falta.");
+      } else {
         // The sender's previous claims are persisted and serialized across workers.
         // Consent and checkout-verification commands are handled before this quota.
         const recent = await prisma.whatsAppInboundMessage.count({
@@ -134,23 +142,64 @@ export async function processWhatsAppInbox(appUrl: URL) {
           await finish("skipped", redactedPayload);
           continue;
         }
-        const input = parsed.data.type === "text" ? parsed.data.text.body
-          : parsed.data.type === "location" ? parsed.data.location : "Nueva búsqueda";
-        const reply = await buildWhatsAppCatalogReply(input, appUrl, message.id, from);
+        const incoming = parsed.data;
+        const choice = incoming.type === "interactive" ? incoming.interactive : undefined;
+        const action = choice ? (choice.type === "list_reply" ? choice.list_reply.id : choice.button_reply.id)
+          : incoming.type === "text" ? menuAction(incoming.text.body) : undefined;
+        if (action === "notices" || (incoming.type === "text" && followCommand(incoming.text.body))) {
+          const consent = await prisma.whatsAppChatConsent.findUnique({ where: { contactHash: whatsappChatKey(from) } });
+          const status = consent?.followAllowed
+            ? "Seguimiento activo. Escribe *CANCELAR SEGUIMIENTO* para desactivarlo."
+            : "Seguimiento desactivado. Escribe *ACTIVAR SEGUIMIENTO* para recibir estos avisos.";
+          await sendChoices(from, "*Mis avisos*\nRecordatorios de eventos, cambios de pago y seguimiento de casos vinculados a este chat durante las 24 horas posteriores a tu último mensaje.\n\n" + status + "\nLas confirmaciones de compra se gestionan aparte con ACEPTO AVISOS y CANCELAR AVISOS.", ["cases", "menu"]);
+          await finish("processed", redactedPayload);
+          continue;
+        }
+        const supportText = action === "cases" ? "Mis casos" : incoming.type === "text" ? incoming.text.body : "";
+        const supportReply = await supportCommand(from, supportText, message.id, new Date(Number(timestamp) * 1000))
+          .catch(() => "No pude confirmar la operación. Consulta *Mis casos* antes de reenviar tu mensaje.");
+        if (supportReply || action === "cases") {
+          await sendChoices(from, supportReply ?? "Escribe Mis casos para consultar el estado.", ["support", "menu"]);
+          await finish("processed", redactedPayload);
+          continue;
+        }
+        if (action && action !== "buy" && action !== "methods" && action !== "search") {
+          if (action === "welcome" || action === "menu") {
+            // Greetings reset the catalog filters as before. Opening the menu keeps the event.
+            if (action === "welcome") await buildWhatsAppCatalogReply("Nueva búsqueda", appUrl, message.id, from);
+            await sendMenu(from);
+          } else {
+            await sendHelp(from, action, appUrl);
+          }
+          await finish("processed", redactedPayload);
+          continue;
+        }
+        const input = action === "buy" ? "¿Cómo compro una entrada?"
+          : action === "methods" ? "Métodos de pago"
+          : action === "search" ? "Nueva búsqueda"
+          : incoming.type === "text" ? incoming.text.body
+          : incoming.type === "location" ? incoming.location : "Nueva búsqueda";
+        const reply = await buildWhatsAppCatalogReply(input, appUrl, message.id, from).catch(() => {
+          console.error("No se pudo preparar la respuesta del catálogo de WhatsApp.");
+          return `No pude consultar el catálogo. Inténtalo más tarde o visita ${new URL("/explorar", appUrl).href}`;
+        });
         const templateName = typeof reply !== "string" && reply.kind === "carousel"
           ? process.env.WHATSAPP_CAROUSEL_TEMPLATE_NAME : process.env.WHATSAPP_EVENT_TEMPLATE_NAME;
         if (typeof reply !== "string" && reply.kind === "carousel" && !templateName) {
           console.warn("Carrusel de WhatsApp omitido: WHATSAPP_CAROUSEL_TEMPLATE_NAME no está configurada.");
         }
         if (typeof reply === "string" || !templateName) {
-          await sendWhatsAppText(from, typeof reply === "string" ? reply : reply.text);
+          const text = typeof reply === "string" ? reply : reply.text;
+          await sendChoices(from, text, action === "methods" || action === "search"
+            ? ["buy", "tickets", "menu"] : ["methods", "search", "menu"]);
         } else {
+          let fallback = false;
           try {
             if (reply.kind === "carousel") {
               const sent = await sendWhatsAppCarouselTemplate(from, templateName, process.env.WHATSAPP_CAROUSEL_TEMPLATE_LANGUAGE ?? "es_EC", reply.place, reply.cards);
               if (!sent) {
                 console.warn("No fue posible preparar las imágenes del carrusel de WhatsApp.");
-                await sendWhatsAppText(from, reply.text);
+                fallback = true;
               }
             } else {
               await sendWhatsAppImageTemplate(from, templateName, process.env.WHATSAPP_EVENT_TEMPLATE_LANGUAGE ?? "es_EC", { ...reply, quickReply: WHATSAPP_EXPLORE_EVENTS });
@@ -162,8 +211,9 @@ export async function processWhatsAppInbox(appUrl: URL) {
                 status: error.status, code: error.providerCode, subcode: error.providerSubcode,
               });
             }
-            await sendWhatsAppText(from, reply.text);
+            fallback = true;
           }
+          if (fallback) await sendWhatsAppText(from, reply.text);
         }
         if (automaticWhatsAppConfirmationEnabled() && (typeof reply !== "string" || reply.includes("Ver evento y comprar:"))) {
           await promptForWhatsAppPurchaseConsent(from, new Date(Number(timestamp) * 1000));

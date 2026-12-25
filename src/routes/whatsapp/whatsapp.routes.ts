@@ -73,16 +73,12 @@ router.post("/webhook", express.raw({ type: "application/json", inflate: false }
 
   if (messages.length) {
     try {
-      if (automaticWhatsAppConfirmationEnabled()) {
-        await prisma.$transaction(async tx => {
-          const inserted = await tx.whatsAppInboundMessage.createManyAndReturn({
-            data: messages, skipDuplicates: true, select: { payload: true },
-          });
-          for (const message of inserted) await recordWhatsAppChatActivity(tx, message.payload);
+      await prisma.$transaction(async tx => {
+        const inserted = await tx.whatsAppInboundMessage.createManyAndReturn({
+          data: messages, skipDuplicates: true, select: { payload: true },
         });
-      } else {
-        await prisma.whatsAppInboundMessage.createMany({ data: messages, skipDuplicates: true });
-      }
+        for (const message of inserted) await recordWhatsAppChatActivity(tx, message.payload, automaticWhatsAppConfirmationEnabled());
+      });
     } catch {
       return res.sendStatus(503);
     }

@@ -25,7 +25,14 @@ export function chatConsentCommand(text: string) {
   }
 }
 
-export async function recordWhatsAppChatActivity(tx: Prisma.TransactionClient, payload: unknown) {
+export function followCommand(text: string) {
+  const key = text.trim().toUpperCase();
+  if (key === "ACTIVAR SEGUIMIENTO") return "allow";
+  if (key === "CANCELAR SEGUIMIENTO") return "revoke";
+  return null;
+}
+
+export async function recordWhatsAppChatActivity(tx: Prisma.TransactionClient, payload: unknown, purchases = true) {
   const parsed = receivedMessage.safeParse(payload);
   if (!parsed.success || ["reaction", "unknown", "unsupported", "system"].includes(parsed.data.type)) return;
   const { from, timestamp, text, type } = parsed.data;
@@ -41,8 +48,18 @@ export async function recordWhatsAppChatActivity(tx: Prisma.TransactionClient, p
     SET "lastInboundAt" = GREATEST("WhatsAppChatConsent"."lastInboundAt", EXCLUDED."lastInboundAt")
   `;
 
+  const follow = type === "text" && text ? followCommand(text.body) : null;
+  if (follow) {
+    const followAllowed = follow === "allow";
+    await tx.whatsAppChatConsent.updateMany({
+      where: { contactHash, OR: [
+        { followDecisionAt: null }, { followDecisionAt: followAllowed ? { lt: occurredAt } : { lte: occurredAt } },
+      ] },
+      data: { followAllowed, followDecisionAt: occurredAt },
+    });
+  }
   const command = type === "text" && text ? chatConsentCommand(text.body) : null;
-  if (!command) return;
+  if (!command || (!purchases && command === "allow")) return;
 
   const allowed = command === "allow";
   await tx.whatsAppChatConsent.updateMany({
@@ -86,5 +103,5 @@ export async function resolveWhatsAppPurchaseConsent(tx: Prisma.TransactionClien
 export async function canSendWhatsAppPurchaseNotice(recipient: string, consentAt: Date) {
   const consent = await prisma.whatsAppChatConsent.findUnique({ where: { contactHash: whatsappChatKey(recipient) } });
   return !!consent?.allowed && consent.decisionAt?.getTime() === consentAt.getTime()
-    && Date.now() - consent.lastInboundAt.getTime() < whatsappServiceWindowMs;
+    && consent.lastInboundAt.getTime() <= Date.now() && Date.now() - consent.lastInboundAt.getTime() < whatsappServiceWindowMs;
 }

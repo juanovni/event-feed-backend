@@ -12,6 +12,7 @@ import notificationRoutes from "./routes/notification/notification.routes";
 import categoryRoutes from "./routes/category/category.routes";
 import ticketRoutes from "./routes/ticket/ticket.routes";
 import paymentRoutes from "./routes/payment/payment.routes";
+import supportRoutes from "./routes/support/support.routes";
 import whatsappRoutes from "./routes/whatsapp/whatsapp.routes";
 import smartPayFeeCollectionRoutes from "./routes/settlement/smartpay-fee-collection.routes";
 import settlementRoutes from "./routes/settlement/settlement.routes";
@@ -53,6 +54,7 @@ app.use("/api/whatsapp", whatsappRoutes);
 app.use("/api/smartpay", smartPayEmailRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use(express.json());
+app.use("/api/support", supportRoutes);
 app.use("/api/smartpay", smartPayRoutes);
 
 app.get("/", (_req, res) => res.json({ ok: true, timestamp: new Date().toISOString() }));
