@@ -75,8 +75,6 @@ export const sendEventRegistrationTemplate = async (
     },
   };
 
-  console.log("Enviando WhatsApp con payload:", payload);
-
   const response = await fetch(getWhatsAppUrl(), {
     method: "POST",
     headers: {
@@ -84,14 +82,15 @@ export const sendEventRegistrationTemplate = async (
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10000),
   });
 
   if (!response.ok) {
-    const errorBody = await response.text();
-    throw new Error(`WhatsApp API error ${response.status}: ${errorBody}`);
+    throw new WhatsAppSendRejected(response.status);
   }
 
   const data = await response.json();
+  requireMessageId(data);
   return { sent: true, data };
 };
 
@@ -99,6 +98,10 @@ export class WhatsAppSendRejected extends Error {
   constructor(readonly status: number, readonly providerCode?: number, readonly providerSubcode?: number, readonly providerDetails?: string) {
     super(`WhatsApp rechazó la respuesta: ${status}`);
   }
+}
+
+export function sendWhatsAppInteractive(to: string, interactive: object) {
+  return sendWhatsAppMessage(to, { type: "interactive", interactive });
 }
 
 export function sendWhatsAppText(to: string, body: string) {
@@ -240,6 +243,12 @@ async function sendWhatsAppMessage(to: string, payload: object) {
     );
   }
   const data = await response.json() as { messages?: { id?: string }[] };
-  return data.messages?.[0]?.id;
+  return requireMessageId(data);
+}
+
+function requireMessageId(data: { messages?: { id?: unknown }[] } | null) {
+  const id = data?.messages?.[0]?.id;
+  if (typeof id !== "string" || !id.trim()) throw new Error("WhatsApp no confirmó el envío.");
+  return id;
 
 }

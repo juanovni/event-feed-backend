@@ -4,6 +4,7 @@ dotenv.config();
 import app from "./app";
 import prisma from "./prisma/client";
 import { initSocket } from "./socket/socket";
+import { startNotices } from "./services/notification/proactive";
 import { startWhatsAppInbox } from "./services/whatsapp/whatsapp-inbox.service";
 
 import { startLocalPaymentAbandonment } from "./services/payment/payment.service";
@@ -16,6 +17,7 @@ async function start() {
   try {
     await prisma.$connect();
     startWhatsAppInbox();
+    startNotices();
     startLocalPaymentAbandonment();
     startSmartPayFeeCollection();
 

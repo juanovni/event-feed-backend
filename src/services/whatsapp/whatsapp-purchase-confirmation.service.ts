@@ -15,6 +15,11 @@ const timeFormat = new Intl.DateTimeFormat("es-EC", { timeStyle: "short", timeZo
 const replyWindowMs = 24 * 60 * 60 * 1000;
 
 export async function processWhatsAppConfirmations(appUrl: URL) {
+  // While sending, nextAttemptAt is the lease deadline. Never replay an ambiguous attempt.
+  await prisma.whatsAppPurchaseConfirmation.updateMany({
+    where: { status: "sending", nextAttemptAt: { lt: new Date() } },
+    data: { status: "failed" },
+  });
   const deliveries = await prisma.whatsAppPurchaseConfirmation.findMany({
     where: { status: "pending", nextAttemptAt: { lte: new Date() } },
     orderBy: [{ nextAttemptAt: "asc" }, { ticketId: "asc" }],
@@ -30,17 +35,18 @@ export async function processWhatsAppConfirmations(appUrl: URL) {
   for (const delivery of deliveries) {
     const { ticketId, recipient, verifiedAt, attempts, usesChatConsent } = delivery;
     const claimed = await prisma.whatsAppPurchaseConfirmation.updateMany({
-      where: { ticketId, status: "pending", nextAttemptAt: { lte: new Date() } },
-      data: { status: "sending", attempts: { increment: 1 } },
+      where: { ticketId, status: "pending", attempts, nextAttemptAt: { lte: new Date() } },
+      data: { status: "sending", nextAttemptAt: new Date(Date.now() + 5 * 60_000), attempts: { increment: 1 } },
     });
     if (!claimed.count) continue;
 
     const withinWindow = Date.now() - verifiedAt.getTime() < replyWindowMs;
     let providerMessageId: string | undefined;
     try {
-      if (usesChatConsent
+      const paid = await prisma.ticket.findUnique({ where: { id: ticketId, isPaid: true }, select: { id: true } });
+      if (!paid || verifiedAt.getTime() > Date.now() || (usesChatConsent
         ? !automaticWhatsAppConfirmationEnabled() || !await canSendWhatsAppPurchaseNotice(recipient, verifiedAt)
-        : !withinWindow && (!templateName || useRichTemplate)) {
+        : !withinWindow && (!templateName || useRichTemplate))) {
         await prisma.whatsAppPurchaseConfirmation.update({ where: { ticketId }, data: { status: "skipped" } });
         continue;
       }

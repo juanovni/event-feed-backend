@@ -1,3 +1,4 @@
+import { eventInquiry, pendingQuestion } from "../whatsapp/whatsapp-event-question";
 import type { Prisma } from "@prisma/client";
 import { forbidden, privateAssistantIntent, refund, resourcePattern } from "./assistant-intent";
 import { classifyPublicSearch, type PublicSearchCategory } from "./assistant-ai.service";
@@ -14,6 +15,7 @@ const sharedFiltersSchema = catalogFiltersSchema.extend({
   tableOnly: z.boolean().optional(), ticketName: z.string().optional(), keyword: z.string().optional(),
 });
 const publicContextSchema = z.object({
+  pendingQuestion: pendingQuestion.optional(),
   filters: sharedFiltersSchema, eventSlug: z.string().optional(), awaitingEvent: z.boolean().optional(), awaitingBudget: z.boolean().optional(),
 });
 type Filters = z.infer<typeof sharedFiltersSchema>;
@@ -62,10 +64,11 @@ function purchaseEventName(message: string) {
 const explicitSearch = /\b(?:eventos|planes|busco|buscar|quiero ver|conciertos?|fiestas?|festivales?|teatro|deportes?)\b/i;
 
 const vagueBudget = /\b(?:barat[oa]s?|econ[oó]mic[oa]s?|sin gastar (?:mucho|tanto)|gastar poco|poco presupuesto)\b/iu;
+const supportReport = /^(?:asesor|soporte|nuevo caso)\s*:/i;
 const unsafePublicSearch = /[@]|\b\d{8,}\b|\b(?:correo|c[eé]dula|tel[eé]fono|cuenta bancaria|comprobante|contracargo|reembolso|pago|ticket|qr)\b/i;
 
 export async function preparePublicAssistantSearch(input: string | CatalogLocation, signal: AbortSignal) {
-  if (typeof input !== "string" || input.length > 180 || greeting.test(input) || forbidden.test(input) ||
+  if (typeof input !== "string" || input.length > 180 || supportReport.test(input.trim()) || greeting.test(input) || forbidden.test(input) ||
       privateQuestion.test(input) || privateAssistantIntent(input) || refund.test(input) || resourcePattern.test(input) ||
       unsafePublicSearch.test(input) || purchaseQuestion.test(input) || findAssistantFaq(input) || paymentQuestion.test(input) ||
       eventQuestion.test(input) || tablePattern.test(input)) return;
@@ -91,11 +94,11 @@ type Reply = {
 };
 
 type CatalogMatches = NonNullable<Awaited<ReturnType<typeof findCatalogEvents>>>;
-type PublicResolution = { context: PublicAssistantContext; reply: Omit<Reply, "contextId">; matches: CatalogMatches; purchaseGuide?: boolean };
+type PublicResolution = { context: PublicAssistantContext; reply: Omit<Reply, "contextId">; matches: CatalogMatches; purchaseGuide?: boolean; inventory?: { quantity?: number } };
 
 export async function resolvePublicAssistant(
   input: string | CatalogLocation, previous: PublicAssistantContext | undefined,
-  eventSlug: string | undefined, signal: AbortSignal, now = new Date(), db?: Prisma.TransactionClient, classification?: PublicSearchCategory,
+  eventSlug: string | undefined, signal: AbortSignal, now = new Date(), db?: Prisma.TransactionClient, classification?: PublicSearchCategory, channel: "web" | "whatsapp" = "web",
 ): Promise<PublicResolution> {
   const message = typeof input === "string" ? input.trim().slice(0, 180) : "";
   const context: PublicAssistantContext = { filters: previous?.filters ?? {}, eventSlug: eventSlug ?? previous?.eventSlug, awaitingEvent: previous?.awaitingEvent, awaitingBudget: previous?.awaitingBudget };
@@ -104,6 +107,9 @@ export async function resolvePublicAssistant(
     return { context, reply: { faqVersion: assistantFaqVersion, text, suggestions, actions, cards }, matches };
   };
 
+  if (supportReport.test(message)) {
+    return answer("Abre Mis casos desde Hablar con asesor para enviar tu mensaje al equipo. Aún no se ha registrado ningún caso.");
+  }
   if (refund.test(message)) {
     const faq = findAssistantFaq(message);
     if (faq) return answer(faq.text, [], faq.action ? [faq.action] : []);
@@ -126,6 +132,67 @@ export async function resolvePublicAssistant(
   const requestedPurchaseEvent = purchaseEventName(message);
   const purchaseGuide = Boolean(requestedPurchaseEvent || (context.eventSlug && purchaseQuestion.test(message)));
   const faq = findAssistantFaq(message);
+  // Keep web answers and the purchase guide on their existing paths.
+  const inquiry = channel === "whatsapp" && !purchaseQuestion.test(message) && !resourcePattern.test(message)
+    && !forbidden.test(message) && !context.awaitingBudget && typeof input === "string"
+    ? eventInquiry(message, previous?.pendingQuestion) : undefined;
+  if (inquiry) {
+    const { question, title } = inquiry;
+    context.awaitingEvent = false;
+    context.filters = {};
+    const slug = title ? undefined : inquiry.slug ?? context.eventSlug;
+    context.eventSlug = slug;
+    context.pendingQuestion = { ...question, choices: undefined };
+    if (!title && !slug) {
+      return answer(question.topic === "payment"
+        ? "Los métodos dependen del evento. ¿Cómo se llama? Así puedo comprobar si admite tarjeta o transferencia."
+        : "¿Cómo se llama el evento? Escribe su nombre para consultar la información actual.", [], [explore]);
+    }
+    const matches = await findCatalogEvents(title ? { title } : { eventSlug: slug }, now, { maxPages: 10, signal, db });
+    if (!matches?.length) {
+      context.eventSlug = undefined;
+      return answer(matches
+        ? "No encontré un evento próximo con entradas disponibles para esa consulta. Comprueba el nombre o prueba otra búsqueda."
+        : "No pude consultar los precios ahora. Revisa el evento en el sitio.", [], [explore]);
+    }
+    if (matches.length > 1) {
+      context.pendingQuestion.choices = matches.map(event => event.slug);
+      const choices = matches.map((event, i) => "Evento " + (i + 1) + " · " + event.title + " · " + (event.city || event.location) + " · " +
+        event.eventDate.toLocaleDateString("es-EC", { timeZone: "America/Guayaquil" }));
+      return answer(["Encontré varias coincidencias. Responde con «Evento 1», «Evento 2» u otra opción de la lista.", ...choices].join("\n"),
+        [], [explore]);
+    }
+    const event = matches[0];
+    context.eventSlug = event.slug;
+    context.pendingQuestion = undefined;
+    const respond = (body: string) => answer("*" + event.title + "*\n" + body, [],
+      [{ kind: "event", label: "Ver evento", slug: event.slug }], [], matches);
+    if (question.topic === "payment") {
+      const paid = event.options.find(option => option.cents !== undefined && option.cents > 0);
+      if (!paid) return respond(event.cents === 0 && event.options.every(option => option.cents === 0)
+        ? "El acceso es gratuito. No necesitas realizar un pago."
+        : "No pude verificar los métodos de pago. Revisa la selección en el sitio.");
+      try {
+        const quote = await quotePayment([{ eventId: event.id, eventTicketTypeId: paid.id, quantity: 1 }], db);
+        return respond(["💳 Tarjeta de crédito o débito con PayPhone.",
+          quote.smartPayAvailable ? "✅ Sí, puedes pagar por transferencia bancaria con SmartPay."
+            : "La transferencia bancaria con SmartPay no está disponible para esta cotización.",
+          "Consulta para 1 entrada de " + paid.name + ". Revisa el total y los métodos al confirmar tu selección."].join("\n"));
+      } catch {
+        return respond("No pude comprobar los métodos de pago ahora. Revisa las opciones al seleccionar tus entradas.");
+      }
+    }
+    const tier = question.tier?.toLowerCase();
+    const options = tier ? event.options.filter(option => option.name.toLowerCase().includes(tier)) : event.options;
+    if (tier && !options.length) return respond("No encontré localidades " + question.tier + " disponibles. Revisa las demás opciones en el evento.");
+    const quantity = question.quantity;
+    const note = quantity && options.length
+      ? options.some(option => !option.isTable && option.quantity >= quantity)
+        ? "Hay disponibilidad para " + quantity + " en una misma localidad."
+        : "No encontré esa cantidad en una misma localidad de entradas individuales."
+      : "";
+    return { ...answer(note, [], [], [], [{ ...event, options }]), inventory: { quantity } };
+  }
   const contextualQuestion = !requestedPurchaseEvent && context.eventSlug && (purchaseGuide || paymentQuestion.test(message) || eventQuestion.test(message) || tablePattern.test(message));
   if (faq && !purchaseGuide && !(contextualQuestion && paymentQuestion.test(message)) && !(explicitSearch.test(message) && !paymentQuestion.test(message))) {
     return answer(faq.text, [], faq.action ? [faq.action] : context.eventSlug ? [{ kind: "event", slug: context.eventSlug, label: "Ver evento" }] : []);

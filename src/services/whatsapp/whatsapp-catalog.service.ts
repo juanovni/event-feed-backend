@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { whatsappChatKey } from "./whatsapp-chat-consent.service";
 import prisma from "../../prisma/client";
 import { CatalogSearchLimitError } from "../event/event-catalog.service";
 import { preparePublicAssistantSearch, readPublicAssistantContext, resolvePublicAssistant } from "../assistant/assistant.service";
@@ -25,14 +25,14 @@ const contextLifetimeMs = 30 * 60 * 1000;
 async function resolveWhatsAppConversation(sender: string, input: string | CatalogLocation, now: Date, signal: AbortSignal) {
   const classification = process.env.ASSISTANT_AI_WHATSAPP_ENABLED === "true"
     ? await preparePublicAssistantSearch(input, signal) : undefined;
-  const contactHash = createHash("sha256").update(sender).digest("hex");
+  const contactHash = whatsappChatKey(sender);
   return prisma.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${contactHash}))`;
     const current = await tx.whatsAppCatalogContext.findUnique({
       where: { contactHash, expiresAt: { gt: now } }, select: { filters: true },
     });
     const context = readPublicAssistantContext(current?.filters);
-    const result = await resolvePublicAssistant(input, context, undefined, signal, now, tx, classification);
+    const result = await resolvePublicAssistant(input, context, undefined, signal, now, tx, classification, "whatsapp");
     const expiresAt = new Date(Date.now() + contextLifetimeMs);
     const filters = JSON.parse(JSON.stringify(result.context));
     await tx.whatsAppCatalogContext.upsert({
@@ -59,8 +59,11 @@ export async function buildWhatsAppCatalogReply(
 
   const { reply, context, matches: events, purchaseGuide } = result;
   const filters = context.filters;
-  if (!reply.cards.length || !events.length) {
+  if ((!reply.cards.length && !result.inventory) || !events.length) {
     const text = [reply.text];
+    if (input === "¿Cómo compro una entrada?" && !context.eventSlug) {
+      text.push('Escribe "Busco" seguido del nombre del evento para ver localidades y precios.');
+    }
     if (reply.suggestions.some(label => ["Guayaquil", "Quito", "Cuenca"].includes(label)) && filters.awaitingLocation) {
       text.push("También puedes compartir tu ubicación actual desde WhatsApp (Adjuntar → Ubicación).");
     }
@@ -85,25 +88,49 @@ export async function buildWhatsAppCatalogReply(
 
   const tokens = await issueWhatsAppCheckoutLinks(events.map(event => event.id), inboundMessageId);
   const results = events.map((event, index) => {
-    const place = ([event.venue, event.city].filter(Boolean).join(", ") || event.location).slice(0, 180);
+    const venue = event.venue?.trim() || event.location.trim();
+    const city = event.city?.trim();
+    const place = (city && !venue.toLowerCase().includes(city.toLowerCase())
+      ? [venue, city].filter(Boolean).join(", ") : venue).slice(0, 180);
     const url = new URL(`/p/${encodeURIComponent(event.slug)}`, appUrl);
     url.searchParams.set("wa", tokens[index]);
+    const quantity = result.inventory?.quantity;
+    const options = event.options.slice().sort((a, b) => {
+      if (quantity) {
+        const fitsA = !a.isTable && a.quantity >= quantity;
+        const fitsB = !b.isTable && b.quantity >= quantity;
+        if (fitsA !== fitsB) return fitsA ? -1 : 1;
+      }
+      return (a.cents ?? Infinity) - (b.cents ?? Infinity);
+    });
     const text = [
-      event.title.slice(0, 180),
+      `*${event.title.slice(0, 180)}*`,
       `📍 ${place}${event.distance !== undefined ? ` · ${event.distance.toFixed(1)} km` : ""}`,
       `📅 ${eventDateFormat.format(event.eventDate)}`,
-      event.cents === undefined ? "" : event.cents === 0 && !event.hasPaidOption ? "🎟️ Gratis" : `🎟️ Desde ${usd.format(event.cents / 100)} (IVA incluido)`,
-      ...event.options.slice().sort((a, b) => (a.cents ?? Infinity) - (b.cents ?? Infinity)).slice(0, 4).map(option => [
-        option.name.slice(0, 80), option.cents === undefined ? "Consultar precio" : option.cents === 0 ? "Gratis" : usd.format(option.cents / 100),
-        `${option.quantity} disponibles`, option.capacity ? `${option.capacity} personas por mesa` : "",
+      result.inventory || event.cents === undefined ? "" : event.cents === 0 && !event.hasPaidOption ? "🎟️ Gratis" : `🎟️ Desde ${usd.format(event.cents / 100)} (IVA incluido)`,
+      event.options.length ? "\n*Localidades*" : event.cents === 0 ? "🎟️ Asistencia gratuita" : "",
+      ...options.slice(0, 4).map(option => [
+        "• " + option.name.slice(0, 80), option.cents === undefined ? "Consultar precio" : option.cents === 0 ? "Gratis" : usd.format(option.cents / 100),
+        option.quantity === 1 ? "1 disponible" : `${option.quantity} disponibles`, option.capacity ? `${option.capacity} personas por mesa` : "",
         option.location ? option.location.slice(0, 60) : "",
       ].filter(Boolean).join(" · ")),
-      `Ver evento y comprar: ${url.href}`,
+      result.inventory && event.options.length > 4 ? "Más localidades en la ficha del evento." : "",
+      result.inventory && options.some(option => option.cents !== undefined && option.cents > 0) ? "Precios con IVA incluido." : "",
+      `\nVer evento y comprar: ${url.href}`,
     ].filter(Boolean).join("\n");
     return { text, event, place, url };
   });
   const text = results.map(result => result.text).join("\n\n");
-  if (purchaseGuide) return [reply.text, text].join("\n\n");
+  if (result.inventory) {
+    return [reply.text, text, "La disponibilidad puede cambiar hasta que confirmes."].filter(Boolean).join("\n\n");
+  }
+  if (purchaseGuide) {
+    const free = events.length === 1 && events[0].cents === 0 && !events[0].options.length;
+    const steps = free
+      ? "*Cómo asistir*\n1. Abre el evento e inicia sesión si se solicita.\n2. Pulsa *Confirmar asistencia*."
+      : "*Cómo comprar*\n1. Abre el evento y pulsa *Comprar entrada*. Inicia sesión si se solicita.\n2. Elige localidad y cantidad. Completa tus datos.\n3. Revisa el total y confirma el pago si corresponde.";
+    return [text, steps, "Tras la confirmación, abre *Mis entradas*. La disponibilidad puede cambiar."].join("\n\n");
+  }
   // Existing templates have fixed parameter slots and cannot represent table capacities.
   if (filters.tableOnly || events.every(event => event.options.length && event.options.every(option => option.isTable))) return text;
   const carousel = results.length > 1;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma/client";
 
@@ -126,8 +127,16 @@ async function notifyAttendanceChange(tx: Prisma.TransactionClient, eventId: str
   const users = new Set([...orders, ...attendees].map(row => row.userId));
   if (users.size) await tx.notification.createMany({ data: [...users].map(userId => ({
     userId,
-    title: "Cambio en las condiciones de ingreso",
+    href: "/tickets", title: "Cambio en las condiciones de ingreso",
     message: `Se actualizó el ingreso para «${title}». Consulta el horario y la vigencia actualizados en Mis entradas.`,
+  })) });
+  const linked = await tx.ticket.findMany({
+    where: { isPaid: true, whatsappConfirmation: { is: { status: "sent" } },
+      TicketItem: { some: { eventId, ...(sessionId ? { admissionSessionId: sessionId } : {}) } } },
+    select: { id: true, userId: true }, distinct: ["userId"], orderBy: { createdAt: "desc" },
+  });
+  if (linked.length) await tx.noticeJob.createMany({ data: linked.map(ticket => ({
+    key: "access:" + randomUUID(), source: ticket.id, kind: "access",
   })) });
 }
 

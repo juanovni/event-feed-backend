@@ -19,25 +19,4 @@ export const NotificationService = {
 
     return notification;
   },
-
-  async findByUser(userId: string) {
-    return prisma.notification.findMany({
-      where: { userId },
-      orderBy: { createdAt: "desc" },
-    });
-  },
-
-  async markAsRead(id: string) {
-    const updated = await prisma.notification.update({
-      where: { id },
-      data: { isRead: true },
-    });
-    getIO().to(`user_${updated.userId}`).emit("notification:updated", updated);
-
-    return updated;
-  },
-
-  async delete(id: string) {
-    return prisma.notification.delete({ where: { id } });
-  },
 };
