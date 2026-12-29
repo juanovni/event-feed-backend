@@ -348,6 +348,7 @@ enum TicketPurchaseChannel {
 }
 
 model Ticket {
+  supportCases SupportCase[]
   purchaseChannel TicketPurchaseChannel @default(WEB)
   eventSocialShareId String?
   eventSocialShare EventSocialShare? @relation(fields: [eventSocialShareId], references: [id], onDelete: SetNull)
@@ -1011,6 +1012,8 @@ model SupportCase {
   code          String          @id
   ownerId       String?
   owner         User?           @relation("SupportOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  purchaseId    String?
+  purchase      Ticket?         @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
   chatKey       String?
   recipient     String?
   lastInboundAt DateTime?
@@ -1024,6 +1027,7 @@ model SupportCase {
   updatedAt     DateTime        @updatedAt
   entries       SupportEntry[]
 
+  @@index([purchaseId])
   @@index([ownerId, updatedAt])
   @@index([chatKey, updatedAt])
   @@index([status, priority, updatedAt])
