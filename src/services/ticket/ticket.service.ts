@@ -2,6 +2,7 @@ import { snapshotPurchaseAdmission } from "../admission/admission-policy.service
 // src/services/ticket.service.ts
 import { CreateTicketDto } from "../../dtos/ticket/ticket.dto";
 import prisma from "../../prisma/client";
+import { generateTicketNumber } from "./ticket-number";
 import { calculateTicketLineAmounts } from "./ticket-line-amounts";
 /* import { sendEventRegistrationTemplate } from "../notification/whatsapp.service";
 
@@ -196,14 +197,6 @@ export class TicketService {
     return paidTicket;
   }
 
-  private generateTicketNumber(id: string, title?: string, createdAt?: Date) {
-    const shortId = id.split("-")[0].toUpperCase();
-    const titlePart =
-      title?.replace(/\s+/g, "").toUpperCase().slice(0, 10) || "EVENTO";
-    const year = createdAt ? new Date(createdAt).getFullYear() : new Date().getFullYear();
-    return `TCK-${shortId}-${titlePart}-${year}`;
-  }
-
   private getEventMediaUrl(event: any): string | null {
     return event?.EventImage?.[0]?.url || event?.mediaUrl || null;
   }
@@ -211,7 +204,7 @@ export class TicketService {
   private mapTicketToResponse(ticket: any) {
     const event = ticket.TicketItem?.[0]?.event;
     const mediaUrl = this.getEventMediaUrl(event);
-    const ticketNumber = this.generateTicketNumber(ticket.id, event?.title, ticket.createdAt);
+    const ticketNumber = generateTicketNumber(ticket.id, event?.title, ticket.createdAt);
 
     return {
       id: ticket.id,

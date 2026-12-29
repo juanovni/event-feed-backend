@@ -22,16 +22,38 @@ test("case ownership, assignment, priorities, replies and WhatsApp delivery", {
   const { whatsappChatKey } = require("../../src/services/whatsapp/whatsapp-chat-consent.service");
   const sender = "593990000000";
   const inboundId = randomUUID();
+  const categoryId = randomUUID();
+  const eventId = randomUUID();
+  const purchaseIds = [randomUUID(), randomUUID(), randomUUID()];
   t.after(async () => {
     server.close();
     await db.whatsAppInboundMessage.deleteMany({ where: { id: inboundId } });
     await db.supportCase.deleteMany({ where: { chatKey: whatsappChatKey(sender) } });
+    await db.ticketItem.deleteMany({ where: { ticketId: { in: purchaseIds } } });
+    await db.paymentAttempt.deleteMany({ where: { ticketId: { in: purchaseIds } } });
+    await db.ticket.deleteMany({ where: { id: { in: purchaseIds } } });
+    await db.event.deleteMany({ where: { id: eventId } });
+    await db.category.deleteMany({ where: { id: categoryId } });
     await db.user.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   });
   await db.user.createMany({ data: ids.map((id, i) => ({
     id, username: id, email: id + "@example.org", password: "unused", role: i >= 2 ? "admin" : "user",
   })) });
+  await db.category.create({ data: { id: categoryId, name: categoryId } });
+  await db.event.create({ data: {
+    id: eventId, slug: eventId, title: "Festival", description: "Evento de prueba", mediaType: "image",
+    mediaUrl: "https://example.org/image", cost: 25, currency: "USD", location: "Quito", eventDate: new Date(),
+    attendees: 0, userId: first, categoryId,
+  } });
+  for (const [i, purchaseId] of purchaseIds.entries()) {
+    await db.ticket.create({ data: {
+      id: purchaseId, userId: i === 2 ? other : owner, subTotal: 50, tax: 0, total: 50,
+      itemsInOrder: 2, isPaid: i === 0,
+      TicketItem: { create: { eventId, quantity: 2, price: 25 } },
+      payment: { create: { status: i === 0 ? "approved" : "pending" } },
+    } });
+  }
   async function request(actor, method, path, data) {
     const response = await fetch("http://127.0.0.1:" + server.address().port + path, {
       method, headers: {
@@ -47,15 +69,37 @@ test("case ownership, assignment, priorities, replies and WhatsApp delivery", {
   assert.equal((await request(null, "GET", "/cases")).status, 401);
   assert.equal((await request(owner, "GET", "/admin/cases")).status, 403);
   assert.equal((await request(owner, "POST", "/cases", { category: "other", body: "clave: 12345" })).status, 400);
-  const created = await request(owner, "POST", "/cases", { category: "payment", body: "Me cobraron dos veces" });
+  const unlinked = await request(owner, "POST", "/cases", { category: "other", body: "Tengo una consulta" });
+  assert.equal(unlinked.status, 201);
+  assert.equal(unlinked.data.purchaseId, null);
+  assert.equal(unlinked.data.purchase, null);
+  const purchases = await request(owner, "GET", "/purchases");
+  assert.equal(purchases.status, 200);
+  assert.deepEqual(purchases.data.items.map(item => item.id).sort(), purchaseIds.slice(0, 2).sort());
+  assert.equal((await request(owner, "POST", "/cases", { category: "payment", body: "Me cobraron dos veces", purchaseId: purchaseIds[2] })).status, 404);
+  assert.equal((await request(other, "POST", "/cases", { category: "payment", body: "Me cobraron dos veces", purchaseId: randomUUID() })).status, 404);
+  const created = await request(owner, "POST", "/cases", { category: "payment", body: "Me cobraron dos veces", purchaseId: purchaseIds[1] });
   assert.equal(created.status, 201);
   assert.equal(created.data.priority, "URGENT");
+  assert.equal(created.data.purchaseId, purchaseIds[1]);
+  assert.equal(created.data.purchase.paymentStatus, "pending");
+  assert.equal(created.data.purchase.event.title, "Festival");
+  assert.equal(created.data.purchase.itemsInOrder, 2);
+  assert.equal(created.data.purchase.total, 50);
+  assert.equal(created.data.purchase.currency, "USD");
+  assert.match(created.data.purchase.ticketNumber, /^TCK-/);
   const code = created.data.code;
   assert.equal((await request(other, "GET", "/cases/" + code)).status, 404);
   assert.equal((await request(other, "POST", "/cases/" + code + "/messages", { version: 1, body: "hola" })).status, 404);
   const claims = await Promise.all([first, second].map(agent => modify(agent, code, 1, "claim")));
   assert.deepEqual(claims.map(r => r.status).sort(), [204, 409]);
   const [agent, outsider] = claims[0].status === 204 ? [first, second] : [second, first];
+  const adminDetail = (await request(agent, "GET", "/admin/cases/" + code)).data;
+  assert.equal(adminDetail.customer.id, owner);
+  assert.equal(adminDetail.customer.email, owner + "@example.org");
+  assert.equal(adminDetail.customer.purchaseCount, 1);
+  assert.equal(adminDetail.assignee.id, agent);
+  assert.deepEqual(adminDetail.purchase, created.data.purchase);
   assert.equal((await modify(outsider, code, 2, "resolve")).status, 409);
   assert.equal((await modify(agent, code, 2, "priority", { priority: "HIGH" })).status, 204);
   assert.equal((await modify(agent, code, 3, "reply", { body: "Estamos revisando tu caso." })).status, 204);
@@ -65,6 +109,9 @@ test("case ownership, assignment, priorities, replies and WhatsApp delivery", {
   assert.equal((await request(owner, "GET", "/cases/" + code)).data.status, "WAITING");
   assert.equal(detail.entries.length, 4);
   assert.equal(detail.agent, undefined);
+  assert.equal(detail.customer, undefined);
+  assert.equal(detail.assignee, undefined);
+  assert.deepEqual(detail.purchase, created.data.purchase);
   assert.equal((await modify(agent, code, 4, "resolve")).status, 204);
   assert.equal((await request(owner, "POST", "/cases/" + code + "/messages", { version: 5, body: "Necesito más ayuda" })).status, 204);
   assert.equal((await request(owner, "GET", "/cases/" + code)).data.status, "OPEN");
@@ -86,6 +133,8 @@ test("case ownership, assignment, priorities, replies and WhatsApp delivery", {
   assert.match(await command("Mis casos"), /Esperando tu respuesta/);
   const getChat = async () => (await request(agent, "GET", "/admin/cases/" + chat)).data;
   assert.equal((await getChat()).recipient, undefined);
+  assert.equal((await getChat()).customer, null);
+  assert.equal((await getChat()).purchase, null);
   assert.equal((await getChat()).priority, "URGENT");
   assert.equal((await reply(3)).status, 409);
   send.mock.mockImplementationOnce(async () => { throw new transport.WhatsAppSendRejected(400); });

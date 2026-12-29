@@ -25,3 +25,7 @@ Crea un Client ID OAuth de tipo **Aplicación web** en Google Cloud y agrega los
 - Frontend: `NEXT_PUBLIC_GOOGLE_CLIENT_ID` con el mismo Client ID. Establécelo antes de compilar el frontend.
 
 Este flujo usa Google Identity Services en modo popup. No necesita una URI de redirección OAuth ni el Client Secret. El acceso por correo se mantiene disponible. [Guía de Google Identity Services](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+
+## API de soporte
+
+Consulta el [contrato de casos y compras vinculadas](docs/support-api.md) para integrar los paneles del frontend.

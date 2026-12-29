@@ -50,7 +50,7 @@ export function canReply(row: SupportCase) {
 
 export function summary(row: SupportCase, actor: string, admin: boolean) {
   return {
-    code: row.code, channel: row.chatKey ? "WhatsApp" : "Assistant", category: categoryLabel[row.category],
+    code: row.code, purchaseId: row.purchaseId, channel: row.chatKey ? "WhatsApp" : "Assistant", category: categoryLabel[row.category],
     priority: row.priority, status: row.status, version: row.version, updatedAt: row.updatedAt, createdAt: row.createdAt,
     ...(admin ? { followUpAt: row.followUpAt, assigned: !!row.assigneeId, mine: row.assigneeId === actor, canReply: canReply(row) } : {}),
   };
