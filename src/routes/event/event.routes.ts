@@ -44,7 +44,7 @@ router.delete("/:eventId/saved", authenticate, async (req, res) => {
   return res.json({ saved: false });
 });
 
-router.get("/nearby", async (req, res) => {
+router.get("/nearby", optionalAuth, async (req, res) => {
   try {
     const { south, north, west, east, query, category, price, from, until, cursor } = req.query;
     const coordinates = [south, north, west, east].map(Number);
@@ -64,7 +64,13 @@ router.get("/nearby", async (req, res) => {
     if (price && price !== "free" && price !== "paid") return res.status(400).json({ message: "Filtro de precio inválido." });
     const rows = await prisma.event.findMany({ where: { publicationStatus: "published", pastEventArchive: false, eventDate: { gte: start > new Date() ? start : new Date(), ...(end ? { lt: end } : {}) }, AND: clauses }, select: { id: true, slug: true, title: true, location: true, city: true, venue: true, lat: true, log: true, eventDate: true, mediaType: true, mediaUrl: true, cost: true, currency: true, category: { select: { id: true, name: true } }, user: { select: { id: true, name: true, username: true, avatar: true } }, eventTicketTypes: { select: { id: true, name: true, price: true, publicPriceCents: true, quantity: true, validUntil: true } } }, orderBy: [{ eventDate: "asc" }, { id: "asc" }], take: 101, ...(typeof cursor === "string" && cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
     const more = rows.length > 100;
-    const items = rows.slice(0, 100).map(event => ({ ...event, eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice) }));
+    const page = rows.slice(0, 100);
+    const interests = req.user?.id ? await prisma.eventInterest.findMany({
+      where: { userId: String(req.user.id), eventId: { in: page.map(event => event.id) } },
+      select: { eventId: true },
+    }) : [];
+    const interestedIds = new Set(interests.map(interest => interest.eventId));
+    const items = page.map(event => ({ ...event, isInterested: interestedIds.has(event.id), eventTicketTypes: event.eventTicketTypes.map(withCatalogTicketPrice) }));
     return res.json({ items, nextCursor: more ? items[items.length - 1].id : null });
   } catch (error) {
     console.error("Error al buscar eventos cercanos", error);
